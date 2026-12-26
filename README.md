@@ -132,14 +132,14 @@ Cronet / error `-213`.
 
 **CLI:**
 ```powershell
-.\adb_burp.ps1 -ShortLeaf -Action connect -Serial 9433da59
+.\adb_burp.ps1 -ShortLeaf -Action connect -Serial <SERIAL>
 ```
 ```cmd
 adb_burp.bat -ShortLeaf -Action connect
 ```
 ```bash
-python adb_burp.py --short-leaf -a connect -s 9433da59
-./adb_burp.sh --short-leaf -a connect -s 9433da59
+python adb_burp.py --short-leaf -a connect -s <SERIAL>
+./adb_burp.sh --short-leaf -a connect -s <SERIAL>
 ```
 
 **Verifikasi:** buka Burp → *Proxy → HTTP history*, request dari HP harus muncul.
@@ -156,11 +156,11 @@ forwarder TLS. Cocok kalau app sudah pakai CA Burp biasa dan tidak ada error `-2
 
 **CLI:**
 ```powershell
-.\adb_burp.ps1 -Action connect -Port 8080 -Serial 9433da59
+.\adb_burp.ps1 -Action connect -Port 8080 -Serial <SERIAL>
 ```
 ```bash
-python adb_burp.py -a connect -p 8080 -s 9433da59
-./adb_burp.sh -a connect -p 8080 -s 9433da59
+python adb_burp.py -a connect -p 8080 -s <SERIAL>
+./adb_burp.sh -a connect -p 8080 -s <SERIAL>
 ```
 
 Ganti `-Port / -p` kalau Burp listener bukan `8080`.
@@ -176,11 +176,11 @@ Ganti `-Port / -p` kalau Burp listener bukan `8080`.
 
 **CLI:**
 ```powershell
-.\adb_burp.ps1 -Lan -LanHost 192.168.1.10 -Port 8080 -Serial 9433da59
+.\adb_burp.ps1 -Lan -LanHost 192.168.1.10 -Port 8080 -Serial <SERIAL>
 ```
 ```bash
-python adb_burp.py --lan --lan-host 192.168.1.10 -p 8080 -s 9433da59
-./adb_burp.sh --lan --lan-host 192.168.1.10 -p 8080 -s 9433da59
+python adb_burp.py --lan --lan-host 192.168.1.10 -p 8080 -s <SERIAL>
+./adb_burp.sh --lan --lan-host 192.168.1.10 -p 8080 -s <SERIAL>
 ```
 
 ---
@@ -195,11 +195,11 @@ Diperlukan supaya internet HP balik normal tanpa kabel/Burp.
 
 **CLI:**
 ```powershell
-.\adb_burp.ps1 -ShortLeaf -Action disconnect -Serial 9433da59
+.\adb_burp.ps1 -ShortLeaf -Action disconnect -Serial <SERIAL>
 ```
 ```bash
-python adb_burp.py --short-leaf -a disconnect -s 9433da59
-./adb_burp.sh --short-leaf -a disconnect -s 9433da59
+python adb_burp.py --short-leaf -a disconnect -s <SERIAL>
+./adb_burp.sh --short-leaf -a disconnect -s <SERIAL>
 ```
 
 > **Catatan CLI:** kalau pakai CLI (bukan menu), sertakan `--short-leaf` / `-ShortLeaf`
@@ -222,18 +222,18 @@ python adb_burp.py --short-leaf -a disconnect -s 9433da59
 
 **CLI:**
 ```powershell
-.\adb_burp.ps1 -Action status -Serial 9433da59
+.\adb_burp.ps1 -Action status -Serial <SERIAL>
 ```
 ```bash
-python adb_burp.py -a status -s 9433da59
-./adb_burp.sh -a status -s 9433da59
+python adb_burp.py -a status -s <SERIAL>
+./adb_burp.sh -a status -s <SERIAL>
 ```
 
 Contoh output sehat:
 ```
   http_proxy : 127.0.0.1:9090
   adb reverse : UsbFfs tcp:9090 tcp:9090
-  device      : 9433da59
+  device      : <SERIAL>
 ```
 
 ---
@@ -241,18 +241,18 @@ Contoh output sehat:
 ### Menu [4] Diagnosa cepat
 
 **Fungsi:** cek `http_proxy`, `adb reverse`, listener PC `:9090` & `:8080`, proses
-forwarder/Burp, CA system (`9a5ba575.0` Burp & `d6344736.0` ShortCA), IP `wlan0`,
+forwarder/Burp, jumlah & hash CA system (dibaca dari `ca-short/<hash>.0`), IP `wlan0`,
 lalu kasih **kesimpulan + perintah perbaikan otomatis**. Ini jawaban untuk gejala
 "HP gak ada internet padahal Wi-Fi & ping normal".
 
 **Interaktif:** `[4]` (di `.ps1` / `.bat` / `.py` / `.sh`).
 **CLI:**
 ```powershell
-.\adb_burp.ps1 -Interactive -Serial 9433da59     # lalu pilih [4]
+.\adb_burp.ps1 -Interactive -Serial <SERIAL>     # lalu pilih [4]
 ```
 ```bash
-python adb_burp.py -a diagnose -s 9433da59
-./adb_burp.sh -a diagnose -s 9433da59
+python adb_burp.py -a diagnose -s <SERIAL>
+./adb_burp.sh -a diagnose -s <SERIAL>
 ```
 
 Contoh ketika `adb reverse` hilang:
@@ -263,7 +263,7 @@ Contoh ketika `adb reverse` hilang:
   PC :8080    : LISTEN
 Kesimpulan cepat:
 [-] PENYEBAB: http_proxy aktif tapi adb reverse tcp:9090 HILANG -> app 'no internet'.
-[*] Fix: python adb_burp.py --short-leaf -a connect -s 9433da59
+[*] Fix: python adb_burp.py --short-leaf -a connect -s <SERIAL>
 ```
 
 ---
@@ -277,11 +277,11 @@ CA cert di Android (pilih *CA certificate*, butuh PIN).
 
 **CLI:**
 ```powershell
-.\adb_burp.ps1 -Action cert -CertPath C:\Burp\cacert.crt -Serial 9433da59
+.\adb_burp.ps1 -Action cert -CertPath C:\Burp\cacert.crt -Serial <SERIAL>
 ```
 ```bash
-python adb_burp.py -a cert --cert-path C:/Burp/cacert.crt -s 9433da59
-./adb_burp.sh -a cert --cert-path /path/cacert.crt -s 9433da59
+python adb_burp.py -a cert --cert-path C:/Burp/cacert.crt -s <SERIAL>
+./adb_burp.sh -a cert --cert-path /path/cacert.crt -s <SERIAL>
 ```
 
 **Tanpa file:** download cert langsung di browser HP lewat `http://burp`, rename
@@ -297,7 +297,7 @@ app non-`networkSecurityConfig`, pasang Magisk **trustusercerts** atau copy ke
 dan — kalau diizinkan root — langsung pasang ke Android.
 
 **Interaktif:** `[6]` → masa berlaku (default `90`) → hash CA lama yang mau dihapus
-(opsional, mis. `9a5ba575`, Enter = tidak hapus).
+(opsional, cek daftar hash dari `ls /system/etc/security/cacerts/`, Enter = tidak hapus).
 
 **CLI:**
 ```bash
@@ -305,10 +305,10 @@ dan — kalau diizinkan root — langsung pasang ke Android.
 python gen_burp_short_ca.py --days 90
 
 # generate + install ke device root
-python gen_burp_short_ca.py --days 90 --install --serial 9433da59
+python gen_burp_short_ca.py --days 90 --install --serial <SERIAL>
 
 # sekalian hapus CA lama
-python gen_burp_short_ca.py --days 90 --install --serial 9433da59 --remove-old 9a5ba575
+python gen_burp_short_ca.py --days 90 --install --serial <SERIAL> --remove-old <OLD_HASH>
 ```
 
 Output penting di `ca-short/`:
@@ -329,11 +329,11 @@ Selesai import: **restart Burp**, **reboot HP**, lalu jalankan Connect ShortLeaf
 
 **CLI:** semua versi menerima `-Serial / -s / --serial`:
 ```powershell
-.\adb_burp.ps1 -Action status -Serial 9433da59
+.\adb_burp.ps1 -Action status -Serial <SERIAL>
 ```
 ```bash
-python adb_burp.py -a status -s 9433da59
-./adb_burp.sh -a status -s 9433da59
+python adb_burp.py -a status -s <SERIAL>
+./adb_burp.sh -a status -s <SERIAL>
 ```
 
 ---
@@ -348,14 +348,15 @@ python short_leaf_proxy.py --port 9090 --burp 127.0.0.1:8080 --days 60
 ```
 Lalu di terminal lain:
 ```bash
-adb -s 9433da59 reverse tcp:9090 tcp:9090
-adb -s 9433da59 shell settings put global http_proxy 127.0.0.1:9090
+adb -s <SERIAL> reverse tcp:9090 tcp:9090
+adb -s <SERIAL> shell settings put global http_proxy 127.0.0.1:9090
 ```
 
 Forwarder ini membuat leaf ≤ 60 hari per host, lalu CONNECT + TLS ke Burp supaya
-HTTP history / Intercept / Repeater tetap bekerja penuh. Secara default juga
-mencatat request/response untuk `fdfe/integrity`, `/1/attest`, `oauth2/token` ke
-`proxy_capture.log` (**lokal, jangan di-commit**).
+HTTP history / Intercept / Repeater tetap bekerja penuh. Pencatatan request/response
+ke file **MATI by default** (tidak ada token/cookie yang ditulis ke disk); aktifkan
+hanya kalau butuh debug dengan `--capture <path>` atau env `ADB_BURP_CAPTURE=<path>`
+(**lokal, jangan di-commit**).
 
 ---
 

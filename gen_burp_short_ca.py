@@ -22,7 +22,7 @@ Outputs (default: tools/mobile/ca-short):
 Usage:
   python gen_burp_short_ca.py
   python gen_burp_short_ca.py --days 90 --out C:\\Burp\\short-ca
-  python gen_burp_short_ca.py --install --serial 9433da59   # install on rooted Android
+  python gen_burp_short_ca.py --install --serial <SERIAL>   # install on rooted Android
 """
 import argparse
 import datetime as dt
@@ -139,7 +139,7 @@ def main():
     ap.add_argument("--out", type=Path, default=Path(__file__).parent / "ca-short")
     ap.add_argument("--install", action="store_true", help="Push + pasang ke Android (butuh root)")
     ap.add_argument("--serial", default="", help="Serial adb")
-    ap.add_argument("--remove-old", default="", help="Hash CA lama yang mau dihapus, mis. 9a5ba575")
+    ap.add_argument("--remove-old", default="", help="Hash CA lama yang mau dihapus (cek: ls /system/etc/security/cacerts/)")
     args = ap.parse_args()
 
     android_file, sha = generate(args.cn, args.days, args.out)

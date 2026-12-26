@@ -196,21 +196,21 @@ Contoh:
 
 ```powershell
 # ShortLeaf (direkomendasikan)
-.\adb_burp.ps1 -ShortLeaf -Action connect -Serial 9433da59
-.\adb_burp.ps1 -ShortLeaf -Action disconnect -Serial 9433da59
+.\adb_burp.ps1 -ShortLeaf -Action connect -Serial <SERIAL>
+.\adb_burp.ps1 -ShortLeaf -Action disconnect -Serial <SERIAL>
 
 # Normal (Burp langsung 8080)
-.\adb_burp.ps1 -Action connect -Serial 9433da59
-.\adb_burp.ps1 -Action disconnect -Serial 9433da59
+.\adb_burp.ps1 -Action connect -Serial <SERIAL>
+.\adb_burp.ps1 -Action disconnect -Serial <SERIAL>
 
 # Cek status & diagnosa lewat menu
-.\adb_burp.ps1 -Interactive -Serial 9433da59
+.\adb_burp.ps1 -Interactive -Serial <SERIAL>
 
 # Mode LAN (Burp bind *:8080)
-.\adb_burp.ps1 -Lan -Port 8080 -LanHost 192.168.1.10 -Serial 9433da59
+.\adb_burp.ps1 -Lan -Port 8080 -LanHost 192.168.1.10 -Serial <SERIAL>
 
 # Install cert manual
-.\adb_burp.ps1 -Action cert -CertPath C:\Burp\cacert.crt -Serial 9433da59
+.\adb_burp.ps1 -Action cert -CertPath C:\Burp\cacert.crt -Serial <SERIAL>
 ```
 
 ---
@@ -326,7 +326,7 @@ Contoh keluaran saat sehat:
   PC :8080    : LISTEN (PID 8492)
   forwarder   : JALAN (PID 24800)
   Burp (java) : JALAN (PID 8492)
-  system CA   : Burp=True  ShortCA=True
+  system CA   : total=140  ShortCA=True (<hash>.0)
   IP wlan0    : inet 172.20.10.3/28 ...
 
 Kesimpulan cepat:

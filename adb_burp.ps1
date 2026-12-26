@@ -36,11 +36,11 @@
 .EXAMPLE
     .\adb_burp.ps1                                # menu interaktif
     .\adb_burp.ps1 -Interactive                   # paksa menu interaktif
-    .\adb_burp.ps1 -ShortLeaf -Action connect -Serial 9433da59
-    .\adb_burp.ps1 -ShortLeaf -Action disconnect -Serial 9433da59
-    .\adb_burp.ps1 -Action status -Serial 9433da59
+    .\adb_burp.ps1 -ShortLeaf -Action connect -Serial <SERIAL>
+    .\adb_burp.ps1 -ShortLeaf -Action disconnect -Serial <SERIAL>
+    .\adb_burp.ps1 -Action status -Serial <SERIAL>
     .\adb_burp.ps1 -Action cert -CertPath C:\Burp\cacert.crt
-    .\adb_burp.ps1 -Lan -Port 8081 -Serial 9433da59
+    .\adb_burp.ps1 -Lan -Port 8081 -Serial <SERIAL>
 .NOTES
     Dokumentasi lengkap: ADB_BURP_README.md (direktori yang sama).
     Hanya gunakan pada perangkat & akun milik sendiri / dengan izin tertulis.
@@ -123,7 +123,7 @@ function Resolve-Serial {
     for ($i = 0; $i -lt $devices.Count; $i++) {
         $label = $devices[$i].Serial
         try {
-            $model = (Invoke-Adb -S $label @('shell', 'getprop', 'ro.product.model') 2>$null)
+            $model = Invoke-Adb (@('-s', $label, 'shell', 'getprop', 'ro.product.model')) -Quiet
             if ($model) { $label = "$label  ($model)" }
         } catch {}
         Write-Host ("  [{0}] {1}" -f ($i + 1), $label)
@@ -153,6 +153,13 @@ function Get-LanIPv4 {
     return @($ips | Select-Object -ExpandProperty IPAddress)
 }
 
+function Get-ShortCAHash {
+    $f = Get-ChildItem (Join-Path $PSScriptRoot 'ca-short') -Filter '*.0' -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if ($f) { return $f.BaseName }
+    return ''
+}
+
 # --- aksi ---
 function Invoke-Connect {
     param([string]$S, [int]$P, [switch]$SL, [switch]$UseLan, [string]$HostOverride)
@@ -170,7 +177,13 @@ function Invoke-Connect {
         # Captive portal detection sering mengganggu Finsky/Play Integrity saat proxy berubah
         $null = Invoke-Adb (@('-s', $S) + @('shell', 'settings', 'put', 'global', 'captive_portal_mode', '0')) -Quiet
         $null = Invoke-Adb (@('-s', $S) + @('shell', 'settings', 'put', 'global', 'captive_portal_detection_enabled', '0')) -Quiet
-        Write-Warn 'Pastikan CA d6344736.0 (Burp Short CA, 90 hari) terpasang di /system/etc/security/cacerts/'
+        $caHash = Get-ShortCAHash
+        if ($caHash) {
+            Write-Warn "Pastikan CA $caHash.0 (Burp Short CA) terpasang di /system/etc/security/cacerts/"
+        }
+        else {
+            Write-Warn 'Pastikan CA Burp Short (menu [6]) terpasang di /system/etc/security/cacerts/'
+        }
     }
     if ($UseLan) {
         if ($HostOverride) {
@@ -264,10 +277,12 @@ function Invoke-Diagnose {
     Write-Host "  Burp (java) : $(if ($burp) { 'JALAN (PID ' + ($burp.Id -join ',') + ')' } else { 'MATI' })"
 
     $cas = Invoke-Adb (@('-s', $S) + @('shell', 'su', '-c', 'ls /system/etc/security/cacerts/')) -Quiet
+    $caHash = Get-ShortCAHash
     if ($cas) {
-        $hasShort = ($cas -split "`r?`n") -contains 'd6344736.0'
-        $hasBurp = ($cas -split "`r?`n") -contains '9a5ba575.0'
-        Write-Host "  system CA   : Burp=$hasBurp  ShortCA=$hasShort"
+        $hashes = @($cas -split "`r?`n" | Where-Object { $_ -match '^[0-9a-f]{8}\.0$' })
+        $hasShort = if ($caHash) { $hashes -contains "$caHash.0" } else { $false }
+        $label = if ($caHash) { "ShortCA=$hasShort ($caHash.0)" } else { 'ShortCA=(generate CA dulu)' }
+        Write-Host "  system CA   : total=$($hashes.Count)  $label"
     }
 
     $ipRaw = Invoke-Adb (@('-s', $S) + @('shell', 'ip', 'addr', 'show', 'wlan0')) -Quiet
@@ -302,7 +317,7 @@ function Invoke-ShortCA {
     if (-not (Test-Path $script)) { Write-Err "Script nggak ada: $script"; return }
     $days = (Read-Host "Masa berlaku CA (hari) [90]").Trim()
     if (-not $days) { $days = '90' }
-    $remove = (Read-Host "Hapus hash CA lama? (mis. 9a5ba575, kosongkan kalau tidak)").Trim()
+    $remove = (Read-Host 'Hapus hash CA lama? (cek: ls /system/etc/security/cacerts/; Enter = tidak)').Trim()
     $argList = @($script, '--days', $days, '--install', '--serial', $S)
     if ($remove) { $argList += @('--remove-old', $remove) }
     Write-Info "Jalankan: python $($argList -join ' ')"

@@ -98,6 +98,11 @@ show_device() {
 
 get_proxy() { adb_cmd 1 shell settings get global http_proxy; }
 get_reverse() { adb_cmd 1 reverse --list; }
+get_short_ca_hash() {
+  local f
+  f="$(find "$HERE/ca-short" -maxdepth 1 -name '*.0' -print -quit 2>/dev/null)"
+  [[ -n "$f" ]] && basename "$f" .0 || true
+}
 port_open() {
   if (echo > "/dev/tcp/127.0.0.1/$1") >/dev/null 2>&1; then return 0; fi
   # WSL / Git Bash: localhost-nya beda dengan Windows host -> tanya PowerShell
@@ -128,7 +133,12 @@ do_connect() {
     p=9090
     adb_cmd 1 shell settings put global captive_portal_mode 0
     adb_cmd 1 shell settings put global captive_portal_detection_enabled 0
-    warn "Pastikan CA d6344736.0 (Burp Short CA, 90 hari) terpasang di /system/etc/security/cacerts/"
+    local ca_hash; ca_hash="$(get_short_ca_hash)"
+    if [[ -n "$ca_hash" ]]; then
+      warn "Pastikan CA $ca_hash.0 (Burp Short CA) terpasang di /system/etc/security/cacerts/"
+    else
+      warn "Pastikan CA Burp Short (menu [6]) terpasang di /system/etc/security/cacerts/"
+    fi
   fi
   local target
   if [[ "$lan" -eq 1 ]]; then
@@ -173,10 +183,16 @@ do_diagnose() {
   printf "  ${D}PC :9090${N}    : %s\n" "$(port_open 9090 && echo LISTEN || echo MATI)"
   printf "  ${D}PC :8080${N}    : %s\n" "$(port_open 8080 && echo LISTEN || echo MATI)"
   cas="$(adb_cmd 1 shell su -c 'ls /system/etc/security/cacerts/' || true)"
-  local shortca=0 burpca=0
-  echo "$cas" | grep -qx 'd6344736.0' && shortca=1
-  echo "$cas" | grep -qx '9a5ba575.0' && burpca=1
-  printf "  ${D}system CA${N}   : Burp=%s  ShortCA=%s\n" "$burpca" "$shortca"
+  local ca_hash total
+  ca_hash="$(get_short_ca_hash)"
+  total="$(echo "$cas" | grep -cxE '[0-9a-f]{8}\.0' || true)"
+  if [[ -n "$ca_hash" ]]; then
+    local shortca=0
+    echo "$cas" | grep -qx "${ca_hash}.0" && shortca=1
+    printf "  ${D}system CA${N}   : total=%s  ShortCA=%s (%s.0)\n" "$total" "$shortca" "$ca_hash"
+  else
+    printf "  ${D}system CA${N}   : total=%s  ShortCA=(generate CA dulu)\n" "$total"
+  fi
   printf "  ${D}IP wlan0${N}    : %s\n" "$(adb_cmd 1 shell ip addr show wlan0 | grep -m1 'inet ' | xargs)"
 
   echo -e "\nKesimpulan cepat:"
@@ -214,7 +230,7 @@ do_short_ca() {
   local days remove
   read -rp "Masa berlaku CA (hari) [90]: " days || true
   days="${days:-90}"
-  read -rp "Hapus hash CA lama? (mis. 9a5ba575, kosongkan = tidak): " remove || true
+  read -rp "Hapus hash CA lama? (cek: ls /system/etc/security/cacerts/; Enter = tidak): " remove || true
   local cmd=(python3 "$HERE/gen_burp_short_ca.py" --days "$days" --install --serial "$SERIAL")
   [[ -n "$remove" ]] && cmd+=(--remove-old "$remove")
   info "Jalankan: ${cmd[*]}"

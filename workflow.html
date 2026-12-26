@@ -112,7 +112,7 @@
       <span class="d">target API / WebView</span>
     </div>
   </div>
-  <p class="flownote">Syarat trust HTTPS: CA <code>d6344736.0</code> (<code>Burp Short CA</code>) + <code>server.key.pkcs8.der</code> di-import ke Burp, dan <code>&lt;hash&gt;.0</code> terpasang di <code>/system/etc/security/cacerts/</code> (Magisk <code>trustusercerts</code> / root, chmod 644).</p>
+  <p class="flownote">Syarat trust HTTPS: <code>ca.der</code> + <code>server.key.pkcs8.der</code> (<code>Burp Short CA</code>, generate sendiri lewat menu [6] / <code>gen_burp_short_ca.py</code>) di-import ke Burp, dan <code>&lt;hash&gt;.0</code> hasil generate terpasang di <code>/system/etc/security/cacerts/</code> (Magisk <code>trustusercerts</code> / root, chmod 644).</p>
   <div class="ok"><b>Kenapa ShortLeaf?</b> Burp 2025 menerbitkan leaf 365 hari → Android WebView 159+ / Cronet menolak dengan <code>net::ERR_CERT_VALIDITY_TOO_LONG (-213)</code>. Forwarder ini menerbitkan leaf ≤ 60 hari dari CA 90 hari, lalu meneruskan ke Burp supaya fitur Burp tetap penuh.</div>
 </div>
 
@@ -141,15 +141,15 @@
     <button class="tab" data-cmd="py">Python</button>
     <button class="tab" data-cmd="sh">Bash</button>
   </div>
-  <div class="tabpane active" data-cmd="ps"><pre class="cmdline"><button class="copy">copy</button><code>.\adb_burp.ps1 -ShortLeaf -Action connect -Serial 9433da59
+  <div class="tabpane active" data-cmd="ps"><pre class="cmdline"><button class="copy">copy</button><code>.\adb_burp.ps1 -ShortLeaf -Action connect -Serial &lt;SERIAL&gt;
 # selesai:
-.\adb_burp.ps1 -ShortLeaf -Action disconnect -Serial 9433da59</code></pre></div>
+.\adb_burp.ps1 -ShortLeaf -Action disconnect -Serial &lt;SERIAL&gt;</code></pre></div>
   <div class="tabpane" data-cmd="bat"><pre class="cmdline"><button class="copy">copy</button><code>adb_burp.bat -ShortLeaf -Action connect
 adb_burp.bat -ShortLeaf -Action disconnect</code></pre></div>
-  <div class="tabpane" data-cmd="py"><pre class="cmdline"><button class="copy">copy</button><code>python adb_burp.py --short-leaf -a connect -s 9433da59
-python adb_burp.py --short-leaf -a disconnect -s 9433da59</code></pre></div>
-  <div class="tabpane" data-cmd="sh"><pre class="cmdline"><button class="copy">copy</button><code>./adb_burp.sh --short-leaf -a connect -s 9433da59
-./adb_burp.sh --short-leaf -a disconnect -s 9433da59</code></pre></div>
+  <div class="tabpane" data-cmd="py"><pre class="cmdline"><button class="copy">copy</button><code>python adb_burp.py --short-leaf -a connect -s &lt;SERIAL&gt;
+python adb_burp.py --short-leaf -a disconnect -s &lt;SERIAL&gt;</code></pre></div>
+  <div class="tabpane" data-cmd="sh"><pre class="cmdline"><button class="copy">copy</button><code>./adb_burp.sh --short-leaf -a connect -s &lt;SERIAL&gt;
+./adb_burp.sh --short-leaf -a disconnect -s &lt;SERIAL&gt;</code></pre></div>
 </div>
 
 <div class="tabpane" data-mode="normal" data-group="cmd-normal">
@@ -168,14 +168,14 @@ python adb_burp.py --short-leaf -a disconnect -s 9433da59</code></pre></div>
     <button class="tab" data-cmd="py">Python</button>
     <button class="tab" data-cmd="sh">Bash</button>
   </div>
-  <div class="tabpane active" data-cmd="ps"><pre class="cmdline"><button class="copy">copy</button><code>.\adb_burp.ps1 -Action connect -Port 8080 -Serial 9433da59
-.\adb_burp.ps1 -Action disconnect -Port 8080 -Serial 9433da59</code></pre></div>
+  <div class="tabpane active" data-cmd="ps"><pre class="cmdline"><button class="copy">copy</button><code>.\adb_burp.ps1 -Action connect -Port 8080 -Serial &lt;SERIAL&gt;
+.\adb_burp.ps1 -Action disconnect -Port 8080 -Serial &lt;SERIAL&gt;</code></pre></div>
   <div class="tabpane" data-cmd="bat"><pre class="cmdline"><button class="copy">copy</button><code>adb_burp.bat -Action connect -Port 8080
 adb_burp.bat -Action disconnect -Port 8080</code></pre></div>
-  <div class="tabpane" data-cmd="py"><pre class="cmdline"><button class="copy">copy</button><code>python adb_burp.py -a connect -p 8080 -s 9433da59
-python adb_burp.py -a disconnect -p 8080 -s 9433da59</code></pre></div>
-  <div class="tabpane" data-cmd="sh"><pre class="cmdline"><button class="copy">copy</button><code>./adb_burp.sh -a connect -p 8080 -s 9433da59
-./adb_burp.sh -a disconnect -p 8080 -s 9433da59</code></pre></div>
+  <div class="tabpane" data-cmd="py"><pre class="cmdline"><button class="copy">copy</button><code>python adb_burp.py -a connect -p 8080 -s &lt;SERIAL&gt;
+python adb_burp.py -a disconnect -p 8080 -s &lt;SERIAL&gt;</code></pre></div>
+  <div class="tabpane" data-cmd="sh"><pre class="cmdline"><button class="copy">copy</button><code>./adb_burp.sh -a connect -p 8080 -s &lt;SERIAL&gt;
+./adb_burp.sh -a disconnect -p 8080 -s &lt;SERIAL&gt;</code></pre></div>
 </div>
 
 <div class="tabpane" data-mode="lan" data-group="cmd-lan">
@@ -194,17 +194,17 @@ python adb_burp.py -a disconnect -p 8080 -s 9433da59</code></pre></div>
     <button class="tab" data-cmd="py">Python</button>
     <button class="tab" data-cmd="sh">Bash</button>
   </div>
-  <div class="tabpane active" data-cmd="ps"><pre class="cmdline"><button class="copy">copy</button><code>.\adb_burp.ps1 -Lan -LanHost 192.168.1.10 -Port 8080 -Serial 9433da59</code></pre></div>
+  <div class="tabpane active" data-cmd="ps"><pre class="cmdline"><button class="copy">copy</button><code>.\adb_burp.ps1 -Lan -LanHost 192.168.1.10 -Port 8080 -Serial &lt;SERIAL&gt;</code></pre></div>
   <div class="tabpane" data-cmd="bat"><pre class="cmdline"><button class="copy">copy</button><code>adb_burp.bat -Lan -LanHost 192.168.1.10 -Port 8080</code></pre></div>
-  <div class="tabpane" data-cmd="py"><pre class="cmdline"><button class="copy">copy</button><code>python adb_burp.py --lan --lan-host 192.168.1.10 -p 8080 -s 9433da59</code></pre></div>
-  <div class="tabpane" data-cmd="sh"><pre class="cmdline"><button class="copy">copy</button><code>./adb_burp.sh --lan --lan-host 192.168.1.10 -p 8080 -s 9433da59</code></pre></div>
+  <div class="tabpane" data-cmd="py"><pre class="cmdline"><button class="copy">copy</button><code>python adb_burp.py --lan --lan-host 192.168.1.10 -p 8080 -s &lt;SERIAL&gt;</code></pre></div>
+  <div class="tabpane" data-cmd="sh"><pre class="cmdline"><button class="copy">copy</button><code>./adb_burp.sh --lan --lan-host 192.168.1.10 -p 8080 -s &lt;SERIAL&gt;</code></pre></div>
 </div>
 
 <h2>3. Cara pakai dari nol (step by step)</h2>
 <ol class="steps">
   <li><b>Siapkan environment</b> USB debugging aktif, <code>adb devices</code> muncul <code>device</code>, Burp jalan di <code>127.0.0.1:8080</code>, Python 3.8+ &amp; <code>pip install cryptography</code> untuk ShortLeaf.</li>
   <li><b>Setup Burp Short CA (cuma sekali)</b>
-    <pre class="cmdline"><button class="copy">copy</button><code>python gen_burp_short_ca.py --days 90 --install --serial 9433da59</code></pre>
+    <pre class="cmdline"><button class="copy">copy</button><code>python gen_burp_short_ca.py --days 90 --install --serial &lt;SERIAL&gt;</code></pre>
     Import <code>ca-short/ca.der</code> + <code>ca-short/server.key.pkcs8.der</code> ke Burp (<i>Proxy → Proxy settings → Import/export CA</i>), <b>restart Burp</b>, <b>reboot HP</b>. Tanpa root: pakai menu [5] atau <code>http://burp</code> + Magisk <code>trustusercerts</code>.
   </li>
   <li><b>Buka menu interaktif</b>
@@ -243,7 +243,7 @@ python adb_burp.py    # Python
       ├─ <span class="n">PC :8080 MATI</span>
       │    └─ <span class="f">FIX:</span> nyalakan Burp, atau Disconnect
       └─ <span class="y">semuanya konsisten, tapi error TLS / <code>-213</code></span>
-           └─ <span class="f">FIX:</span> cek CA <code>d6344736.0</code> + import <code>ca.der</code>/<code>server.key.pkcs8.der</code> ke Burp, restart Burp &amp; reboot HP
+           └─ <span class="f">FIX:</span> cek <code>&lt;hash&gt;.0</code> di <code>/system/etc/security/cacerts/</code> + import <code>ca.der</code>/<code>server.key.pkcs8.der</code> ke Burp, restart Burp &amp; reboot HP
 </div>
 
 <h3>Troubleshooting cepat</h3>
