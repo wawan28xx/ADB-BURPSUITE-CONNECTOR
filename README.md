@@ -20,8 +20,8 @@ atau CLI, plus **short-leaf TLS forwarder** untuk mengatasi
 - [Versi connector](#versi-connector)
 - [Persyaratan](#persyaratan)
 - [Cara pakai tiap fitur](#cara-pakai-tiap-fitur)
-  - [Menu [1] Connect — ShortLeaf](#menu-1-connect--shortleaf)
-  - [Menu [1] Connect — Normal](#menu-1-connect--normal)
+  - [Menu [1] Connect — Normal (recommended)](#menu-1-connect--normal-recommended)
+  - [Menu [1] Connect — ShortLeaf (fallback)](#menu-1-connect--shortleaf-fallback)
   - [Menu [1] Connect — LAN](#menu-1-connect--lan)
   - [Menu [2] Disconnect](#menu-2-disconnect)
   - [Menu [3] Status](#menu-3-status)
@@ -42,7 +42,7 @@ atau CLI, plus **short-leaf TLS forwarder** untuk mengatasi
 ## Flow kerja visual (HTML)
 
 Buka **[workflow.html](workflow.html)** di browser (atau langsung di GitHub / GitHub Pages)
-untuk diagram alur **ShortLeaf / Normal / LAN**, tab perintah PowerShell · CMD · Python · Bash
+untuk diagram alur **Normal / ShortLeaf / LAN**, tab perintah PowerShell · CMD · Python · Bash
 dengan tombol *copy*, langkah setup dari nol, ringkasan menu 1–7, dan pohon diagnosa
 "HP gak ada internet". File tunggal, tanpa dependency eksternal.
 
@@ -106,7 +106,7 @@ Maka muncul:
 ========================================
    ADB <-> BURP  (INTERACTIVE)
 ========================================
-  [1] Connect   (ShortLeaf / Normal / LAN)
+  [1] Connect   (Normal / ShortLeaf / LAN)
   [2] Disconnect (matikan proxy & hapus reverse)
   [3] Status
   [4] Diagnosa cepat (kenapa gak ada internet?)
@@ -121,14 +121,42 @@ Maka muncul:
 
 ---
 
-### Menu [1] Connect — ShortLeaf
+### Menu [1] Connect — Normal (recommended)
 
-**Fungsi:** jalanin `short_leaf_proxy.py` di `:9090` (auto-start kalau belum jalan),
-matiin captive portal detection, bikin `adb reverse tcp:9090 tcp:9090`, lalu set
-`http_proxy = 127.0.0.1:9090`. Pakai ini kalau ada WebView 159+ / Play Services /
-Cronet / error `-213`.
+**Fungsi:** langsung `adb reverse tcp:8080 tcp:8080 → Burp 127.0.0.1:8080`, tanpa
+forwarder TLS tambahan. **Ini mode default & paling stabil** — satu lapis TLS
+langsung ke Burp, HTTP/2 tetap jalan, dan tidak ada cert buatan forwarder yang
+bikin Android menandai Wi-Fi sebagai *"No internet"*.
 
-**Interaktif:** pilih `[1]` → `[1] ShortLeaf` → Enter (port Burp `8080`).
+**Interaktif:** `[1]` → `[1] Normal` → Enter (port Burp `8080`).
+
+**CLI:**
+```powershell
+.\adb_burp.ps1 -Action connect -Port 8080 -Serial <SERIAL>
+```
+```bash
+python adb_burp.py -a connect -p 8080 -s <SERIAL>
+./adb_burp.sh -a connect -p 8080 -s <SERIAL>
+```
+
+Ganti `-Port / -p` kalau Burp listener bukan `8080`.
+
+**Verifikasi:** buka Burp → *Proxy → HTTP history*, request dari HP harus muncul.
+
+---
+
+### Menu [1] Connect — ShortLeaf (fallback)
+
+**Fungsi:** jalanin `short_leaf_proxy.py` di `:9090` (forwarder lama selalu di-restart
+biar pakai kode terbaru), matiin captive portal detection, bikin
+`adb reverse tcp:9090 tcp:9090`, lalu set `http_proxy = 127.0.0.1:9090`.
+
+**Kapan dipakai:** **hanya kalau Normal kena `net::ERR_CERT_VALIDITY_TOO_LONG (-213)`**
+pada WebView 159+ / Cronet / Play Services, dan CA 90 hari sudah terpasang benar.
+Bukan mode utama karena forwarder menambah satu lapis TLS + memaksa ALPN `http/1.1`,
+lebih rapuh untuk koneksi Google/Play Services & HTTP/2.
+
+**Interaktif:** `[1]` → `[2] ShortLeaf` → Enter (port Burp `8080`).
 
 **CLI:**
 ```powershell
@@ -142,28 +170,7 @@ python adb_burp.py --short-leaf -a connect -s <SERIAL>
 ./adb_burp.sh --short-leaf -a connect -s <SERIAL>
 ```
 
-**Verifikasi:** buka Burp → *Proxy → HTTP history*, request dari HP harus muncul.
-Kalau WebView login/error `-213` hilang, berarti CA & leaf pendek sudah benar.
-
----
-
-### Menu [1] Connect — Normal
-
-**Fungsi:** langsung `adb reverse tcp:8080 tcp:8080 → Burp 127.0.0.1:8080`, tanpa
-forwarder TLS. Cocok kalau app sudah pakai CA Burp biasa dan tidak ada error `-213`.
-
-**Interaktif:** `[1]` → `[2] Normal` → Enter.
-
-**CLI:**
-```powershell
-.\adb_burp.ps1 -Action connect -Port 8080 -Serial <SERIAL>
-```
-```bash
-python adb_burp.py -a connect -p 8080 -s <SERIAL>
-./adb_burp.sh -a connect -p 8080 -s <SERIAL>
-```
-
-Ganti `-Port / -p` kalau Burp listener bukan `8080`.
+**Verifikasi:** `Proxy → HTTP history` muncul, dan WebView login / error `-213` hilang.
 
 ---
 
@@ -187,8 +194,8 @@ python adb_burp.py --lan --lan-host 192.168.1.10 -p 8080 -s <SERIAL>
 
 ### Menu [2] Disconnect
 
-**Fungsi:** set `http_proxy = :0`, hapus `adb reverse`. Menu ini **auto-detect** port
-reverse aktif (`9090`/`8080`), jadi aman dipakai setelah ShortLeaf maupun Normal.
+**Fungsi:** set `http_proxy = :0`, hapus `adb reverse` (`8080` & `9090` sekaligus),
+jadi aman dipakai setelah Normal maupun ShortLeaf.
 Diperlukan supaya internet HP balik normal tanpa kabel/Burp.
 
 **Interaktif:** `[2]` → Enter pada prompt port (default terdeteksi).
@@ -202,8 +209,8 @@ python adb_burp.py --short-leaf -a disconnect -s <SERIAL>
 ./adb_burp.sh --short-leaf -a disconnect -s <SERIAL>
 ```
 
-> **Catatan CLI:** kalau pakai CLI (bukan menu), sertakan `--short-leaf` / `-ShortLeaf`
-> saat memutus ShortLeaf (atau `-p 9090`), karena default port disconnect adalah `8080`.
+> **Catatan CLI:** `disconnect` sekarang selalu menghapus reverse `8080` **dan** `9090`,
+> jadi `-ShortLeaf` tidak wajib lagi saat memutus.
 > Disconnect **tidak mematikan** proses `short_leaf_proxy.py` di PC
 > (menganggur di `:9090`, tidak mengganggu HP). Kalau mau bersihin manual:
 > ```powershell
@@ -316,7 +323,8 @@ Output penting di `ca-short/`:
   Import / export CA certificate → Import → Certificate and private key in DER format*)
 - `<hash>.0` → file CA Android (`/system/etc/security/cacerts/`)
 
-Selesai import: **restart Burp**, **reboot HP**, lalu jalankan Connect ShortLeaf.
+Selesai import: **restart Burp**, **reboot HP**, lalu jalankan Connect Normal
+(ShortLeaf hanya kalau tetap kena `-213`).
 
 ---
 
@@ -378,7 +386,7 @@ hanya kalau butuh debug dengan `--capture <path>` atau env `ADB_BURP_CAPTURE=<pa
 
 ---
 
-## Arsitektur (ShortLeaf)
+## Arsitektur (Normal default; ShortLeaf fallback)
 
 ```
 Android app --TLS (leaf <=60d, CA 90d)--> 127.0.0.1:9090 (adb reverse / USB)
@@ -389,7 +397,7 @@ Android app --TLS (leaf <=60d, CA 90d)--> 127.0.0.1:9090 (adb reverse / USB)
                                      Burp 127.0.0.1:8080 --> Internet
 ```
 
-Mode **Normal** langsung `adb reverse tcp:8080 tcp:8080 → Burp 8080`.
+**Normal (recommended):** `adb reverse tcp:8080 tcp:8080 → Burp 8080` (langsung, 1 lapis TLS).
 Mode **LAN** menyetel proxy ke IP PC (Burp wajib bind `*:8080`).
 
 ---
@@ -410,7 +418,8 @@ Detail lengkap ada di [ADB_BURP_README.md](ADB_BURP_README.md#setup-pertama-kali
 | Gejala | Fix |
 |---|---|
 | HP "no internet" di app, ping & Wi-Fi normal | Menu **[4] Diagnosa** → kalau `adb reverse` hilang, jalankan Connect lagi; kalau mau lepas Burp, jalankan **[2] Disconnect** |
-| `ERR_CERT_VALIDITY_TOO_LONG` / `-213` | Pakai **ShortLeaf** + CA 90 hari |
+| ShortLeaf bikin semua HTTPS gagal / HP "No internet" | Pakai **[1] → [1] Normal** (recommended). ShortLeaf itu fallback: dulu forwarder lama di `:9090` ngendap & memaksa ALPN `http/1.1`, jadi CONNECT abort; sekarang auto-restart tapi tetap lebih rapuh |
+| `ERR_CERT_VALIDITY_TOO_LONG` / `-213` | Baru pakai **ShortLeaf** (mode [2]) + CA 90 hari; Normal tetap default |
 | Play Store / download APK stuck 0% | `adb shell settings put global http_proxy :0`, update, lalu connect lagi |
 | `adb reverse` kosong | Cek kabel USB & `adb devices`, jalankan Connect ulang |
 | `:9090 MATI` / `:8080 MATI` di diagnosa | Nyalakan forwarder (Connect ShortLeaf) / nyalakan Burp |

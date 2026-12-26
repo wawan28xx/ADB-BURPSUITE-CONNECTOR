@@ -24,6 +24,7 @@ Usage:
 """
 import argparse
 import datetime as dt
+import ipaddress
 import os
 import socket
 import socketserver
@@ -74,6 +75,10 @@ def make_leaf(host: str, ca: x509.Certificate, ca_key, days: int = 60):
     key = ec.generate_private_key(ec.SECP256R1())
     now = dt.datetime.now(dt.timezone.utc)
     subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, host)])
+    try:
+        san = [x509.IPAddress(ipaddress.ip_address(host))]
+    except ValueError:
+        san = [x509.DNSName(host)]
     cert = (
         x509.CertificateBuilder()
         .subject_name(subject)
@@ -94,7 +99,7 @@ def make_leaf(host: str, ca: x509.Certificate, ca_key, days: int = 60):
         .add_extension(
             x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False
         )
-        .add_extension(x509.SubjectAlternativeName([x509.DNSName(host)]), critical=False)
+        .add_extension(x509.SubjectAlternativeName(san), critical=False)
         .sign(ca_key, hashes.SHA256())
     )
     cert_pem = cert.public_bytes(serialization.Encoding.PEM)
@@ -179,16 +184,31 @@ def strip_proxy_headers(head: bytes):
     return b"\r\n".join(out)
 
 
+def _send_recv(sock, raw_req: bytes) -> bytes:
+    sock.sendall(raw_req)
+    chunks = []
+    while True:
+        try:
+            d = sock.recv(65536)
+        except (socket.timeout, ssl.SSLError):
+            break
+        if not d:
+            break
+        chunks.append(d)
+    return b"".join(chunks)
+
+
 def forward_to_burp(raw_req: bytes, burp_host: str, burp_port: int, target_host: str = None, target_port: int = 443):
-    with socket.create_connection((burp_host, burp_port), timeout=60) as up:
-        up.settimeout(60)
+    raw_sock = socket.create_connection((burp_host, burp_port), timeout=60)
+    with raw_sock:
+        raw_sock.settimeout(60)
         if target_host:
             # Tunnel through Burp's CONNECT listener and present Burp's own MITM leaf
             # upstream. Burp's HTTP/2 upstream fails on plain-relayed requests.
-            up.sendall(f"CONNECT {target_host}:{target_port} HTTP/1.1\r\nHost: {target_host}:{target_port}\r\n\r\n".encode())
+            raw_sock.sendall(f"CONNECT {target_host}:{target_port} HTTP/1.1\r\nHost: {target_host}:{target_port}\r\n\r\n".encode())
             head = b""
             while b"\r\n\r\n" not in head:
-                chunk = up.recv(4096)
+                chunk = raw_sock.recv(4096)
                 if not chunk:
                     return b""
                 head += chunk
@@ -198,18 +218,10 @@ def forward_to_burp(raw_req: bytes, burp_host: str, burp_port: int, target_host:
             ctx.check_hostname = False
             ctx.verify_mode = ssl.CERT_NONE
             ctx.set_alpn_protocols(["http/1.1"])
-            up = ctx.wrap_socket(up, server_hostname=target_host)
-        up.sendall(raw_req)
-        chunks = []
-        while True:
-            try:
-                d = up.recv(65536)
-            except (socket.timeout, ssl.SSLError):
-                break
-            if not d:
-                break
-            chunks.append(d)
-        return b"".join(chunks)
+            with ctx.wrap_socket(raw_sock, server_hostname=target_host) as tls:
+                tls.settimeout(60)
+                return _send_recv(tls, raw_req)
+        return _send_recv(raw_sock, raw_req)
 
 
 class ProxyHandler(socketserver.BaseRequestHandler):
@@ -270,6 +282,11 @@ class ProxyHandler(socketserver.BaseRequestHandler):
                     resp = forward_to_burp(raw, self.burp_host, self.burp_port, host, int(port_s))
                     if resp:
                         tls.sendall(resp)
+                        try:  # clean TLS close_notify (some Android/Cronet clients require it)
+                            tls.settimeout(2)
+                            tls.unwrap()
+                        except (ssl.SSLError, OSError, ValueError):
+                            pass
                     capture_response(url, raw, resp)
                     status = resp.split(b"\r\n", 1)[0].decode("ascii", "replace")[:40] if resp else "-"
                     print(f"[TLS] {p2[0].decode()} {url} -> {status}", flush=True)

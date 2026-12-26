@@ -54,7 +54,7 @@ echo    ADB ^<^> BURP  (INTERACTIVE / CMD)
 echo ========================================
 if defined SERIAL echo   Device aktif: %SERIAL%
 echo.
-echo   [1] Connect   (ShortLeaf / Normal / LAN)
+echo   [1] Connect   (Normal / ShortLeaf / LAN)
 echo   [2] Disconnect
 echo   [3] Status
 echo   [4] Diagnosa cepat
@@ -107,16 +107,15 @@ goto Menu
 :Connect
 echo.
 echo -- Mode connect --
-echo   [1] ShortLeaf  (recommended: WebView 159+ / -213 fix)
-echo       Alur: HP -^> adb reverse tcp:9090 -^> short_leaf_proxy.py -^> Burp :8080
-echo   [2] Normal     (adb reverse -^> Burp 127.0.0.1:8080 langsung)
+echo   [1] Normal     (recommended: adb reverse -^> Burp 127.0.0.1:8080 langsung)
+echo   [2] ShortLeaf  (fallback: WebView 159+ / -213, lewat forwarder :9090)
 echo   [3] LAN        (proxy ke IP PC, Burp bind All interfaces)
 set "M=1"
-set /p "M=Pilih mode [1=ShortLeaf / 2=Normal / 3=LAN, Enter=1]: "
+set /p "M=Pilih mode [1=Normal / 2=ShortLeaf / 3=LAN, Enter=1]: "
 set "PORT=8080"
 set /p "PORT=Port listener Burp di PC (biasanya 8080; Enter=8080): "
 if not defined PORT set "PORT=8080"
-if /I "%M%"=="1" (
+if /I "%M%"=="2" (
   powershell -NoProfile -ExecutionPolicy Bypass -File "%PS1%" -ShortLeaf -Action connect -Port %PORT% -Serial %SERIAL%
 ) else if /I "%M%"=="3" (
   set "HOSTLAN="
@@ -130,9 +129,9 @@ pause
 goto Menu
 
 :Disconnect
-set "P=9090"
-set /p "P=Hapus reverse tcp:<port> [9090]: "
-if not defined P set "P=9090"
+set "P=8080"
+set /p "P=Hapus reverse tcp:<port> [8080]: "
+if not defined P set "P=8080"
 if "%P%"=="9090" (
   powershell -NoProfile -ExecutionPolicy Bypass -File "%PS1%" -ShortLeaf -Action disconnect -Serial %SERIAL%
 ) else (

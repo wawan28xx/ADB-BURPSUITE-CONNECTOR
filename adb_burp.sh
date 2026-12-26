@@ -98,6 +98,16 @@ show_device() {
 
 get_proxy() { adb_cmd 1 shell settings get global http_proxy; }
 get_reverse() { adb_cmd 1 reverse --list; }
+stop_stale_forwarder() {
+  if command -v lsof >/dev/null 2>&1; then
+    local pid cmd
+    for pid in $(lsof -ti TCP:9090 2>/dev/null); do
+      cmd="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)"
+      [[ "$cmd" == *short_leaf_proxy.py* ]] && { warn "Restart forwarder lama (PID $pid)"; kill -9 "$pid" 2>/dev/null; }
+    done
+  fi
+  sleep 0.5
+}
 get_short_ca_hash() {
   local f
   f="$(find "$HERE/ca-short" -maxdepth 1 -name '*.0' -print -quit 2>/dev/null)"
@@ -125,11 +135,13 @@ do_connect() {
   local sl="$1" lan="$2" p="$PORT"
   if [[ "$sl" -eq 1 ]]; then
     if [[ ! -f "$HERE/short_leaf_proxy.py" ]]; then err "Forwarder tidak ada: $HERE/short_leaf_proxy.py"; return; fi
+    stop_stale_forwarder
     if ! port_open 9090; then
       info "Start short_leaf_proxy.py (127.0.0.1:9090 -> Burp 127.0.0.1:$p)"
       nohup python3 -u "$HERE/short_leaf_proxy.py" --port 9090 --burp "127.0.0.1:$p" --days 60 >/dev/null 2>&1 &
       sleep 2
     fi
+    if ! port_open 9090; then err "Forwarder :9090 gagal jalan (cek: pip install cryptography)"; return; fi
     p=9090
     adb_cmd 1 shell settings put global captive_portal_mode 0
     adb_cmd 1 shell settings put global captive_portal_detection_enabled 0
@@ -164,6 +176,7 @@ do_disconnect() {
   local p="$1" sl="$2"
   adb_cmd 1 shell settings put global http_proxy :0
   adb_cmd 1 reverse --remove "tcp:$p"
+  for rp in 8080 9090; do [[ "$rp" -ne "$p" ]] && adb_cmd 1 reverse --remove "tcp:$rp"; done
   [[ "$sl" -eq 1 ]] && adb_cmd 1 reverse --remove tcp:9090
   ok "Proxy dimatikan (http_proxy='$(get_proxy)'), reverse tcp:$p dihapus"
 }
@@ -244,7 +257,7 @@ menu() {
     echo -e "   ${C}ADB <-> BURP  (INTERACTIVE / SH)${N}"
     echo -e "========================================"
     [[ -n "$SERIAL" ]] && printf "  ${D}Device aktif: %s${N}\n" "$SERIAL"
-    echo "  [1] Connect   (ShortLeaf / Normal / LAN)"
+    echo "  [1] Connect   (Normal / ShortLeaf / LAN)"
     echo "  [2] Disconnect"
     echo "  [3] Status"
     echo "  [4] Diagnosa cepat"
@@ -263,12 +276,11 @@ menu() {
         case "$c" in
           1)
             echo -e "\n${C}-- Mode connect --${N}"
-            echo "  [1] ShortLeaf  (recommended: WebView 159+ / Cronet / -213 fix)"
-            echo "      Alur: HP -> adb reverse tcp:9090 -> short_leaf_proxy.py -> Burp :8080"
-            echo "  [2] Normal     (adb reverse -> Burp 127.0.0.1:8080 langsung)"
+            echo "  [1] Normal     (recommended: adb reverse -> Burp 127.0.0.1:8080 langsung)"
+            echo "  [2] ShortLeaf  (fallback: WebView 159+ / Cronet / -213; lewat forwarder :9090)"
             echo "  [3] LAN        (proxy ke IP PC, Burp bind All interfaces)"
-            local m="1"; read -rp "Pilih mode [1=ShortLeaf / 2=Normal / 3=LAN, Enter=1]: " m || true; m="${m:-1}"
-            local sl=0 lan=0; [[ "$m" == "1" ]] && sl=1; [[ "$m" == "3" ]] && lan=1
+            local m="1"; read -rp "Pilih mode [1=Normal / 2=ShortLeaf / 3=LAN, Enter=1]: " m || true; m="${m:-1}"
+            local sl=0 lan=0; [[ "$m" == "2" ]] && sl=1; [[ "$m" == "3" ]] && lan=1
             local p_raw="" p=8080
             read -rp "Port listener Burp di PC (biasanya 8080; Enter=8080): " p_raw || true
             [[ "$p_raw" =~ ^[0-9]+$ ]] && p="$p_raw"

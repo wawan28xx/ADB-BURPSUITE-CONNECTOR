@@ -3,9 +3,10 @@
 adb_burp.py — Cross-platform (Windows / Linux / macOS) interactive ADB <-> Burp connector.
 
 Mirror of adb_burp.ps1 with the same workflow:
-  connect (ShortLeaf / Normal / LAN), disconnect, status, diagnose, cert, short-CA.
+  connect (Normal [recommended] / ShortLeaf [fallback] / LAN), disconnect,
+  status, diagnose, cert, short-CA.
 
-Only Python stdlib is required for the connector itself. -ShortLeaf additionally
+Only Python stdlib is required for the connector itself. --short-leaf additionally
 uses short_leaf_proxy.py (needs `cryptography`) to serve <=60-day leaf certs.
 
 Usage:
@@ -168,6 +169,41 @@ def get_reverse(adb: str, serial: str) -> str:
     return run_adb(adb, ["reverse", "--list"], serial, True) or ""
 
 
+def stop_stale_forwarder():
+    """Kill any old short_leaf_proxy.py listening on :9090 so fresh code is used."""
+    if sys.platform == "win32":
+        ps = (
+            "$c=Get-NetTCPConnection -LocalPort 9090 -State Listen -ErrorAction SilentlyContinue; "
+            "foreach($x in $c){$p=Get-CimInstance Win32_Process -Filter \"ProcessId=$($x.OwningProcess)\" "
+            "-ErrorAction SilentlyContinue; if($p -and $p.CommandLine -like '*short_leaf_proxy.py*')"
+            "{Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue; Write-Output $p.ProcessId}}"
+        )
+        try:
+            r = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                               stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                               errors="replace", timeout=10)
+            if (r.stdout or "").strip():
+                warn(f"Restart forwarder lama (PID {(r.stdout or '').strip().splitlines()[0]})")
+        except (OSError, subprocess.SubprocessError):
+            pass
+    elif shutil.which("lsof"):
+        try:
+            r = subprocess.run(["lsof", "-ti", "TCP:9090"], stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, errors="replace", timeout=5)
+            for pid in (r.stdout or "").strip().splitlines():
+                try:
+                    cmdline = Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "replace")
+                    if "short_leaf_proxy.py" in cmdline:
+                        subprocess.run(["kill", "-9", pid], stdin=subprocess.DEVNULL,
+                                       capture_output=True, timeout=5)
+                        warn(f"Restart forwarder lama (PID {pid})")
+                except (OSError, subprocess.SubprocessError):
+                    pass
+        except (OSError, subprocess.SubprocessError):
+            pass
+    time.sleep(0.5)
+
+
 def connect(adb: str, serial: str, port: int, short_leaf: bool, lan: bool, lan_host: str = ""):
     burp_port = port
     if short_leaf:
@@ -175,6 +211,7 @@ def connect(adb: str, serial: str, port: int, short_leaf: bool, lan: bool, lan_h
         if not proxy_script.is_file():
             err(f"Forwarder tidak ada: {proxy_script}")
             return
+        stop_stale_forwarder()
         if not port_open(9090):
             info("Start short_leaf_proxy.py (127.0.0.1:9090 -> Burp)")
             cmd = [sys.executable, "-u", str(proxy_script), "--port", "9090",
@@ -184,6 +221,9 @@ def connect(adb: str, serial: str, port: int, short_leaf: bool, lan: bool, lan_h
                 kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)
             time.sleep(2)
+        if not port_open(9090):
+            err("Forwarder :9090 gagal jalan (cek: pip install cryptography)")
+            return
         port = 9090
         run_adb(adb, ["shell", "settings", "put", "global", "captive_portal_mode", "0"], serial, True)
         run_adb(adb, ["shell", "settings", "put", "global", "captive_portal_detection_enabled", "0"], serial, True)
@@ -221,6 +261,9 @@ def connect(adb: str, serial: str, port: int, short_leaf: bool, lan: bool, lan_h
 def disconnect(adb: str, serial: str, port: int, short_leaf: bool):
     run_adb(adb, ["shell", "settings", "put", "global", "http_proxy", ":0"], serial, True)
     run_adb(adb, ["reverse", "--remove", f"tcp:{port}"], serial, True)
+    for rp in (8080, 9090):
+        if rp != port:
+            run_adb(adb, ["reverse", "--remove", f"tcp:{rp}"], serial, True)
     if short_leaf:
         run_adb(adb, ["reverse", "--remove", "tcp:9090"], serial, True)
     ok(f"Proxy dimatikan (http_proxy='{get_proxy(adb, serial)}'), reverse tcp:{port} dihapus")
@@ -304,7 +347,7 @@ def interactive(adb: str, serial: str):
         print("=" * 40)
         if serial:
             print(f"{DIM}  Device aktif: {serial}{END}")
-        print("  [1] Connect   (ShortLeaf / Normal / LAN)")
+        print("  [1] Connect   (Normal / ShortLeaf / LAN)")
         print("  [2] Disconnect")
         print("  [3] Status")
         print("  [4] Diagnosa cepat")
@@ -323,12 +366,11 @@ def interactive(adb: str, serial: str):
 
         if c == "1":
             print(f"\n{ISS}-- Mode connect --{END}")
-            print("  [1] ShortLeaf  (recommended: WebView 159+ / Cronet / -213 fix)")
-            print("      Alur: HP -> adb reverse tcp:9090 -> short_leaf_proxy.py -> Burp :8080")
-            print("  [2] Normal     (adb reverse -> Burp 127.0.0.1:8080 langsung)")
+            print("  [1] Normal     (recommended: adb reverse -> Burp 127.0.0.1:8080 langsung)")
+            print("  [2] ShortLeaf  (fallback: WebView 159+ / Cronet / -213; lewat forwarder :9090)")
             print("  [3] LAN        (proxy ke IP PC, Burp bind All interfaces)")
-            m = input("Pilih mode [1=ShortLeaf / 2=Normal / 3=LAN, Enter=1]: ").strip() or "1"
-            sl = m == "1"
+            m = input("Pilih mode [1=Normal / 2=ShortLeaf / 3=LAN, Enter=1]: ").strip() or "1"
+            sl = m == "2"
             lan = m == "3"
             p_raw = input("Port listener Burp di PC (biasanya 8080; Enter=8080): ").strip()
             try:

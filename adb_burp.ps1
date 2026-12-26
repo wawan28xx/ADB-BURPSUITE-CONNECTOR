@@ -9,9 +9,9 @@
     Connect default: adb reverse (device 127.0.0.1:<Port> -> PC 127.0.0.1:<Port>)
     lalu set global http_proxy. Cocok buat Burp listener default 127.0.0.1:8080.
 
-    -ShortLeaf: jalankan forwarder short_leaf_proxy.py (127.0.0.1:9090 -> Burp 8080)
-    dengan leaf cert <=60 hari (solusi net::ERR_CERT_VALIDITY_TOO_LONG / -213
-    pada Android WebView 159+ & Cronet / Play Integrity).
+    -ShortLeaf (fallback, bukan default): jalankan forwarder short_leaf_proxy.py
+    (127.0.0.1:9090 -> Burp 8080) dengan leaf cert <=60 hari, hanya kalau Normal
+    kena net::ERR_CERT_VALIDITY_TOO_LONG / -213 pada WebView 159+ / Cronet.
 
     Mode -Lan: set proxy langsung ke IP LAN PC (Burp harus bind All interfaces).
 .PARAMETER Action
@@ -167,11 +167,26 @@ function Invoke-Connect {
     if ($SL) {
         $proxyScript = Join-Path $PSScriptRoot 'short_leaf_proxy.py'
         if (-not (Test-Path $proxyScript)) { Write-Err "Forwarder nggak ada: $proxyScript"; return }
-        $already = Get-NetTCPConnection -LocalPort 9090 -State Listen -ErrorAction SilentlyContinue
-        if (-not $already) {
-            Write-Info 'Start short_leaf_proxy.py (127.0.0.1:9090 -> Burp 127.0.0.1:8080)'
-            Start-Process -FilePath 'python' -ArgumentList @('-u', "`"$proxyScript`"", '--port', '9090', '--burp', "127.0.0.1:$P", '--days', '60') -WindowStyle Hidden
+        # Forwarder lama (path lama / kode lama) sering bikin HTTPS abort -> selalu restart
+        $listeners = @(Get-NetTCPConnection -LocalPort 9090 -State Listen -ErrorAction SilentlyContinue)
+        foreach ($c in $listeners) {
+            $pr = Get-CimInstance Win32_Process -Filter "ProcessId=$($c.OwningProcess)" -ErrorAction SilentlyContinue
+            if ($pr -and $pr.CommandLine -like '*short_leaf_proxy.py*') {
+                Write-Warn "Restart forwarder lama (PID $($pr.ProcessId)) agar pakai kode terbaru"
+                Stop-Process -Id $pr.ProcessId -Force -ErrorAction SilentlyContinue
+            }
+        }
+        Start-Sleep -Milliseconds 500
+        if (-not (Get-NetTCPConnection -LocalPort 9090 -State Listen -ErrorAction SilentlyContinue)) {
+            Write-Info "Start short_leaf_proxy.py (127.0.0.1:9090 -> Burp 127.0.0.1:$P)"
+            $py = (Get-Command python -ErrorAction SilentlyContinue).Source
+            if (-not $py) { Write-Err 'python nggak ketemu di PATH (butuh cryptography)'; return }
+            Start-Process -FilePath $py -ArgumentList @('-u', "`"$proxyScript`"", '--port', '9090', '--burp', "127.0.0.1:$P", '--days', '60') -WindowStyle Hidden
             Start-Sleep -Seconds 2
+        }
+        if (-not (Get-NetTCPConnection -LocalPort 9090 -State Listen -ErrorAction SilentlyContinue)) {
+            Write-Err 'Forwarder :9090 gagal jalan (cek: pip install cryptography)'
+            return
         }
         $P = 9090
         # Captive portal detection sering mengganggu Finsky/Play Integrity saat proxy berubah
@@ -220,6 +235,10 @@ function Invoke-Disconnect {
     param([string]$S, [int]$P, [switch]$SL)
     $null = Invoke-Adb (@('-s', $S) + @('shell', 'settings', 'put', 'global', 'http_proxy', ':0')) -Quiet
     $null = Invoke-Adb (@('-s', $S) + @('reverse', '--remove', "tcp:$P")) -Quiet
+    # Bersihkan juga reverse dari mode lain biar nggak ngendap
+    foreach ($rp in (@(8080, 9090) | Where-Object { $_ -ne $P })) {
+        $null = Invoke-Adb (@('-s', $S) + @('reverse', '--remove', "tcp:$rp")) -Quiet
+    }
     if ($SL) { $null = Invoke-Adb (@('-s', $S) + @('reverse', '--remove', 'tcp:9090')) -Quiet }
     $check = Invoke-Adb (@('-s', $S) + @('shell', 'settings', 'get', 'global', 'http_proxy'))
     Write-Ok "Proxy dimatikan (http_proxy='$check'), reverse tcp:$P dihapus"
@@ -286,20 +305,25 @@ function Invoke-Diagnose {
     }
 
     $ipRaw = Invoke-Adb (@('-s', $S) + @('shell', 'ip', 'addr', 'show', 'wlan0')) -Quiet
-    $ipLine = (($ipRaw -split "`r?`n") | Select-String 'inet ' | Select-Object -First 1).Line.Trim()
+    $ipMatch = ($ipRaw -split "`r?`n") | Select-String 'inet ' | Select-Object -First 1
+    $ipLine = if ($ipMatch) { $ipMatch.Line.Trim() } else { '-' }
     Write-Host "  IP wlan0    : $ipLine"
 
     Write-Host "`nKesimpulan cepat:"
     if ($proxy -eq ':0' -or -not $proxy) {
         Write-Ok 'Proxy device MATI -> internet app seharusnya normal (tanpa Burp).'
     }
-    elseif ($proxy -match '127\.0\.0\.1:9090' -and -not $rev) {
+    elseif ($proxy -match '127\.0\.0\.1:9090' -and $rev -notmatch 'tcp:9090') {
         Write-Err 'PENYEBAB: http_proxy aktif tapi adb reverse tcp:9090 HILANG -> app "no internet".'
-        Write-Info "Fix: .\adb_burp.ps1 -ShortLeaf -Action connect -Serial $S"
+        Write-Info "Fix: .\adb_burp.ps1 -Action connect -Serial $S (Normal, recommended), atau -ShortLeaf kalau butuh -213"
     }
     elseif ($proxy -match '127\.0\.0\.1:9090' -and -not $p9090) {
         Write-Err 'PENYEBAB: forwarder short_leaf_proxy.py (:9090) di PC MATI.'
-        Write-Info "Fix: .\adb_burp.ps1 -ShortLeaf -Action connect -Serial $S"
+        Write-Info "Fix: .\adb_burp.ps1 -Action connect -Serial $S (Normal, recommended), atau -ShortLeaf kalau butuh -213"
+    }
+    elseif ($proxy -match '127\.0\.0\.1:8080' -and $rev -notmatch 'tcp:8080') {
+        Write-Err 'PENYEBAB: http_proxy aktif tapi adb reverse tcp:8080 HILANG -> app "no internet".'
+        Write-Info "Fix: .\adb_burp.ps1 -Action connect -Serial $S"
     }
     elseif ($proxy -match '127\.0\.0\.1:8080' -and -not $p8080) {
         Write-Err 'PENYEBAB: Burp (:8080) di PC MATI.'
@@ -334,7 +358,7 @@ function Start-InteractiveMenu {
         Write-Host '   ADB <-> BURP  (INTERACTIVE)' -ForegroundColor Cyan
         Write-Host '========================================' -ForegroundColor Cyan
         if ($curSerial) { Write-Host "  Device aktif: $curSerial" -ForegroundColor DarkGray }
-        Write-Host '  [1] Connect   (ShortLeaf / Normal / LAN)'
+        Write-Host '  [1] Connect   (Normal / ShortLeaf / LAN)'
         Write-Host '  [2] Disconnect (matikan proxy & hapus reverse)'
         Write-Host '  [3] Status'
         Write-Host '  [4] Diagnosa cepat (kenapa gak ada internet?)'
@@ -355,13 +379,12 @@ function Start-InteractiveMenu {
             '' { $choice = '1' }
             '1' {
                 Write-Host "`n-- Mode connect --" -ForegroundColor Cyan
-                Write-Host '  [1] ShortLeaf  (recommended: WebView 159+ / Cronet / -213 fix)'
-                Write-Host '      Alur: HP -> adb reverse tcp:9090 -> short_leaf_proxy.py -> Burp :8080'
-                Write-Host '  [2] Normal     (adb reverse -> Burp 127.0.0.1:8080 langsung)'
+                Write-Host '  [1] Normal     (recommended: adb reverse -> Burp 127.0.0.1:8080 langsung)'
+                Write-Host '  [2] ShortLeaf  (fallback: WebView 159+ / Cronet / -213; lewat forwarder :9090)'
                 Write-Host '  [3] LAN        (proxy ke IP PC, Burp bind All interfaces)'
-                $m = (Read-Host 'Pilih mode [1=ShortLeaf / 2=Normal / 3=LAN, Enter=1]').Trim()
+                $m = (Read-Host 'Pilih mode [1=Normal / 2=ShortLeaf / 3=LAN, Enter=1]').Trim()
                 if (-not $m) { $m = '1' }
-                $sl = ($m -eq '1'); $lan = ($m -eq '3')
+                $sl = ($m -eq '2'); $lan = ($m -eq '3')
                 $defPort = '8080'
                 $pRaw = (Read-Host "Port listener Burp di PC (biasanya 8080; Enter=$defPort)").Trim()
                 $p = 8080

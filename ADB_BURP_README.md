@@ -50,7 +50,7 @@ Tiga masalah klasik saat memasang proxy Burp di Android:
 
 ## Arsitektur
 
-### Mode Normal (`-Port 8080`, tanpa `-ShortLeaf`)
+### Mode Normal (`-Port 8080`, tanpa `-ShortLeaf`) — **RECOMMENDED / default**
 ```
 Android app  --HTTP/HTTPS-->  127.0.0.1:8080 (adb reverse via USB)
                                     |
@@ -58,7 +58,7 @@ Android app  --HTTP/HTTPS-->  127.0.0.1:8080 (adb reverse via USB)
                           Burp 127.0.0.1:8080  -->  Internet
 ```
 
-### Mode ShortLeaf (`-ShortLeaf`, direkomendasikan)
+### Mode ShortLeaf (`-ShortLeaf`, fallback hanya untuk `-213`)
 ```
 Android app  --TLS (leaf <=60d, CA 90d)-->  127.0.0.1:9090 (adb reverse via USB)
                                                   |
@@ -116,13 +116,13 @@ Buka PowerShell, jalankan **tanpa argumen**:
 ```
 
 Kalau ada lebih dari satu device, script akan menampilkan daftar dan meminta nomor.
-Pilih **`[1] Connect`** → **`[1] ShortLeaf`** → Enter pada port default `8080`.
+Pilih **`[1] Connect`** → **`[1] Normal` (recommended)** → Enter pada port default `8080`.
 
 Atau langsung tanpa menu:
 
 ```powershell
-.\adb_burp.ps1 -ShortLeaf -Action connect
-.\adb_burp.ps1 -ShortLeaf -Action disconnect
+.\adb_burp.ps1 -Action connect
+.\adb_burp.ps1 -Action disconnect
 ```
 
 **Versi lain (fitur sama):**
@@ -150,7 +150,7 @@ chmod +x adb_burp.sh
    ADB <-> BURP  (INTERACTIVE)
 ========================================
   Device aktif: <serial>
-  [1] Connect   (ShortLeaf / Normal / LAN)
+  [1] Connect   (Normal / ShortLeaf / LAN)
   [2] Disconnect (matikan proxy & hapus reverse)
   [3] Status
   [4] Diagnosa cepat (kenapa gak ada internet?)
@@ -162,8 +162,8 @@ chmod +x adb_burp.sh
 
 | Menu | Yang dilakukan |
 |---|---|
-| **1 — Connect** | Pilih mode `ShortLeaf` / `Normal` / `LAN`, port Burp, lalu jalankan `adb reverse` + `settings put global http_proxy`. Pada ShortLeaf: auto-start forwarder `:9090` kalau belum jalan, dan menonaktifkan captive portal detection. |
-| **2 — Disconnect** | Auto-detect port reverse yang aktif (`9090` / `8080`), set `http_proxy :0`, hapus `adb reverse`. |
+| **1 — Connect** | Pilih mode **`[1] Normal` (recommended)** / `[2] ShortLeaf` (fallback `-213`) / `[3] LAN`, port Burp, lalu jalankan `adb reverse` + `settings put global http_proxy`. Pada ShortLeaf: forwarder lama di `:9090` di-restart, lalu start ulang, dan menonaktifkan captive portal detection. |
+| **2 — Disconnect** | Auto-detect port reverse yang aktif, set `http_proxy :0`, hapus reverse `8080` **dan** `9090`. |
 | **3 — Status** | Cetak `http_proxy`, `adb reverse --list`, device. |
 | **4 — Diagnosa** | Cek proxy, reverse, listener PC `:9090`/`:8080`, proses `short_leaf_proxy.py`, proses Burp (`java`), CA terpasang, IP `wlan0`, lalu kasih kesimpulan & perintah fix. |
 | **5 — Install CA cert** | Push `.crt/.cer` ke `/sdcard/burp-cert.crt` dan buka dialog install CA. Kosongkan path untuk instruksi manual lewat `http://burp`. |
@@ -195,12 +195,12 @@ Paksa menu dengan `-Interactive`.
 Contoh:
 
 ```powershell
-# ShortLeaf (direkomendasikan)
-.\adb_burp.ps1 -ShortLeaf -Action connect -Serial <SERIAL>
-.\adb_burp.ps1 -ShortLeaf -Action disconnect -Serial <SERIAL>
-
-# Normal (Burp langsung 8080)
+# Normal (recommended / default: Burp langsung 8080)
 .\adb_burp.ps1 -Action connect -Serial <SERIAL>
+.\adb_burp.ps1 -Action disconnect -Serial <SERIAL>
+
+# ShortLeaf (fallback kalau kena -213)
+.\adb_burp.ps1 -ShortLeaf -Action connect -Serial <SERIAL>
 .\adb_burp.ps1 -Action disconnect -Serial <SERIAL>
 
 # Cek status & diagnosa lewat menu
@@ -259,6 +259,10 @@ adb -s <SERIAL> shell su -c "ls -l /system/etc/security/cacerts/<hash>.0"
 ### 3. Hubungkan
 
 ```powershell
+# Default: Normal (recommended, langsung ke Burp 8080)
+.\adb_burp.ps1 -Action connect -Serial <SERIAL>
+
+# Fallback hanya kalau WebView masih kena -213:
 .\adb_burp.ps1 -ShortLeaf -Action connect -Serial <SERIAL>
 ```
 
@@ -270,13 +274,13 @@ Cek di Burp: **Proxy → HTTP history** harus muncul request dari HP.
 
 ```powershell
 # 1. Nyalakan Burp, colok HP, lalu:
-.\adb_burp.ps1                      # menu -> [1] Connect -> [1] ShortLeaf
+.\adb_burp.ps1                      # menu -> [1] Connect -> [1] Normal (Enter)
 
 # 2. Cek koneksi kalau ragu:
 #    menu -> [4] Diagnosa cepat
 
 # 3. Selesai testing -> matikan proxy supaya internet HP normal lagi:
-.\adb_burp.ps1 -ShortLeaf -Action disconnect
+.\adb_burp.ps1 -Action disconnect
 ```
 
 **Kenapa selalu disconnect?** Selama `global http_proxy = 127.0.0.1:9090`,
@@ -298,8 +302,9 @@ Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
 
 | Gejala | Penyebab paling umum | Fix |
 |---|---|---|
-| HP "no internet" di app, padahal Wi-Fi & `ping 8.8.8.8` normal | `http_proxy` masih `127.0.0.1:9090`, tapi `adb reverse tcp:9090` hilang | Menu **[4] Diagnosa**, lalu **[1] Connect → ShortLeaf** atau `-Action disconnect` |
-| `net::ERR_CERT_VALIDITY_TOO_LONG` / `-213` / WebView error `Unexpected token '{'` | Leaf Burp 365 hari ditolak Chromium 159+ | Pakai `-ShortLeaf` + CA 90 hari (lihat [setup](#setup-pertama-kali-burp-short-ca)) |
+| HP "no internet" di app, padahal Wi-Fi & `ping 8.8.8.8` normal | `http_proxy` masih mengarah ke proxy, tapi `adb reverse` hilang / listener mati | Menu **[4] Diagnosa**, lalu **[1] Connect → [1] Normal** atau `-Action disconnect` |
+| ShortLeaf selalu bikin "No internet" / semua HTTPS gagal | Forwarder `:9090` lama ngendap (CONNECT 200 lalu TLS abort), atau ALPN `http/1.1` + double TLS ditolak app/Play Services | Pakai **[1] Connect → [1] Normal** (recommended). ShortLeaf sekarang auto-restart forwarder lama, tapi tetap hanya fallback |
+| `net::ERR_CERT_VALIDITY_TOO_LONG` / `-213` / WebView error `Unexpected token '{'` | Leaf Burp 365 hari ditolak Chromium 159+ | Baru pakai `-ShortLeaf` (mode [2]) + CA 90 hari (lihat [setup](#setup-pertama-kali-burp-short-ca)) |
 | Play Store / download APK stuck 0% saat proxy aktif | Finsky terganggu proxy + captive portal | Matikan proxy sementara: `adb shell settings put global http_proxy :0`, selesai update nyalakan lagi; `captive_portal_mode=0` sudah di-set otomatis oleh `-ShortLeaf` |
 | App tetap TLS error walau CA terpasang | CA hanya di user store / Magisk trustusercerts belum me-mount | Pasang ke `/system/etc/security/cacerts/<hash>.0` (`644`), reboot |
 | `adb reverse` gagal / kosong | Kabel USB data putus, USB debugging authorize, atau adb server restart | `adb devices`, `adb reverse --list`, jalankan connect ulang |

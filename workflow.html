@@ -84,22 +84,17 @@
   </div>
 </header>
 
-<h2>1. Alur kerja utama (mode ShortLeaf — direkomendasikan)</h2>
+<h2>1. Alur kerja utama (mode Normal — direkomendasikan)</h2>
 <div class="card">
   <div class="flow">
     <div class="node">
       <span class="ico">📱</span><span class="t">Android App</span>
-      <span class="d"><code>http_proxy = 127.0.0.1:9090</code><br>captive portal dimatikan</span>
+      <span class="d"><code>http_proxy = 127.0.0.1:8080</code><br>CA Burp terpasang</span>
     </div>
     <div class="arrow">➜</div>
     <div class="node">
       <span class="ico">🔌</span><span class="t">adb reverse (USB)</span>
-      <span class="d"><code>tcp:9090 → tcp:9090</code><br>HP → PC, tanpa Wi-Fi/IP</span>
-    </div>
-    <div class="arrow">➜</div>
-    <div class="node key">
-      <span class="ico">🔐</span><span class="t">short_leaf_proxy.py</span>
-      <span class="d">listen <code>:9090</code><br>leaf ≤ 60 hari, CA 90 hari<br>CONNECT + TLS ke Burp</span>
+      <span class="d"><code>tcp:8080 → tcp:8080</code><br>HP → PC, tanpa Wi-Fi/IP</span>
     </div>
     <div class="arrow">➜</div>
     <div class="node burp">
@@ -112,18 +107,17 @@
       <span class="d">target API / WebView</span>
     </div>
   </div>
-  <p class="flownote">Syarat trust HTTPS: <code>ca.der</code> + <code>server.key.pkcs8.der</code> (<code>Burp Short CA</code>, generate sendiri lewat menu [6] / <code>gen_burp_short_ca.py</code>) di-import ke Burp, dan <code>&lt;hash&gt;.0</code> hasil generate terpasang di <code>/system/etc/security/cacerts/</code> (Magisk <code>trustusercerts</code> / root, chmod 644).</p>
-  <div class="ok"><b>Kenapa ShortLeaf?</b> Burp 2025 menerbitkan leaf 365 hari → Android WebView 159+ / Cronet menolak dengan <code>net::ERR_CERT_VALIDITY_TOO_LONG (-213)</code>. Forwarder ini menerbitkan leaf ≤ 60 hari dari CA 90 hari, lalu meneruskan ke Burp supaya fitur Burp tetap penuh.</div>
+  <div class="ok"><b>Kenapa Normal default?</b> Satu lapis TLS langsung ke Burp, HTTP/2 &amp; Play Services stabil, tidak ada forwarder tambahan yang bisa menggagalkan CONNECT/TLS hingga Android menandai Wi-Fi <i>"No internet"</i>. Pakai <b>ShortLeaf hanya sebagai fallback</b> kalau muncul <code>net::ERR_CERT_VALIDITY_TOO_LONG (-213)</code>.</div>
 </div>
 
 <h2>2. Pilih mode koneksi</h2>
 <div class="tabs" id="modeTabs">
-  <button class="tab active" data-mode="short">ShortLeaf (recommended)</button>
-  <button class="tab" data-mode="normal">Normal (langsung)</button>
+  <button class="tab active" data-mode="normal">Normal (recommended)</button>
+  <button class="tab" data-mode="short">ShortLeaf (fallback -213)</button>
   <button class="tab" data-mode="lan">LAN (tanpa kabel)</button>
 </div>
 
-<div class="tabpane active" data-mode="short" data-group="cmd-short">
+<div class="tabpane" data-mode="short" data-group="cmd-short">
   <h3>Alur ShortLeaf</h3>
   <div class="flow">
     <div class="node"><span class="ico">📱</span><span class="t">App</span><span class="d"><code>127.0.0.1:9090</code></span></div>
@@ -134,7 +128,7 @@
     <div class="arrow">➜</div>
     <div class="node burp"><span class="ico">🟠</span><span class="t">Burp :8080</span><span class="d">upstream</span></div>
   </div>
-  <p class="muted">Auto-start <code>short_leaf_proxy.py</code> kalau <code>:9090</code> belum listen, matiin captive portal, bikin reverse, set <code>http_proxy</code>. Pakai ini kalau ada WebView 159+ / Play Services / Cronet / error <code>-213</code>.</p>
+  <p class="muted">Restart forwarder lama di <code>:9090</code>, lalu start <code>short_leaf_proxy.py</code>, matiin captive portal, bikin reverse, set <code>http_proxy</code>. <b>Fallback saja</b> kalau Normal kena error <code>-213</code> (WebView 159+ / Cronet); CA 90 hari wajib terpasang.</p>
   <div class="tabs" data-group="cmd-short">
     <button class="tab active" data-cmd="ps">PowerShell</button>
     <button class="tab" data-cmd="bat">CMD</button>
@@ -152,7 +146,7 @@ python adb_burp.py --short-leaf -a disconnect -s &lt;SERIAL&gt;</code></pre></di
 ./adb_burp.sh --short-leaf -a disconnect -s &lt;SERIAL&gt;</code></pre></div>
 </div>
 
-<div class="tabpane" data-mode="normal" data-group="cmd-normal">
+<div class="tabpane active" data-mode="normal" data-group="cmd-normal">
   <h3>Alur Normal</h3>
   <div class="flow">
     <div class="node"><span class="ico">📱</span><span class="t">App</span><span class="d"><code>127.0.0.1:8080</code></span></div>
@@ -161,7 +155,7 @@ python adb_burp.py --short-leaf -a disconnect -s &lt;SERIAL&gt;</code></pre></di
     <div class="arrow">➜</div>
     <div class="node burp"><span class="ico">🟠</span><span class="t">Burp :8080</span><span class="d">langsung</span></div>
   </div>
-  <p class="muted">Tanpa forwarder TLS. Cocok kalau app sudah trust CA Burp &amp; nggak ada error <code>-213</code>. Ganti port kalau Burp listener bukan <code>8080</code>.</p>
+  <p class="muted"><b>Recommended / default.</b> Tanpa forwarder TLS, langsung ke Burp. Ganti port kalau Burp listener bukan <code>8080</code>.</p>
   <div class="tabs" data-group="cmd-normal">
     <button class="tab active" data-cmd="ps">PowerShell</button>
     <button class="tab" data-cmd="bat">CMD</button>
@@ -202,8 +196,8 @@ python adb_burp.py -a disconnect -p 8080 -s &lt;SERIAL&gt;</code></pre></div>
 
 <h2>3. Cara pakai dari nol (step by step)</h2>
 <ol class="steps">
-  <li><b>Siapkan environment</b> USB debugging aktif, <code>adb devices</code> muncul <code>device</code>, Burp jalan di <code>127.0.0.1:8080</code>, Python 3.8+ &amp; <code>pip install cryptography</code> untuk ShortLeaf.</li>
-  <li><b>Setup Burp Short CA (cuma sekali)</b>
+  <li><b>Siapkan environment</b> USB debugging aktif, <code>adb devices</code> muncul <code>device</code>, Burp jalan di <code>127.0.0.1:8080</code>. (Python 3.8+ &amp; <code>cryptography</code> cuma perlu kalau nanti pakai ShortLeaf.)</li>
+  <li><b>Setup Burp Short CA (opsional, cuma kalau nanti butuh ShortLeaf / kena -213)</b>
     <pre class="cmdline"><button class="copy">copy</button><code>python gen_burp_short_ca.py --days 90 --install --serial &lt;SERIAL&gt;</code></pre>
     Import <code>ca-short/ca.der</code> + <code>ca-short/server.key.pkcs8.der</code> ke Burp (<i>Proxy → Proxy settings → Import/export CA</i>), <b>restart Burp</b>, <b>reboot HP</b>. Tanpa root: pakai menu [5] atau <code>http://burp</code> + Magisk <code>trustusercerts</code>.
   </li>
@@ -214,15 +208,15 @@ python adb_burp.py    # Python
 ./adb_burp.sh         # Linux / macOS</code></pre>
     Tekan Enter untuk menerima default; kalau &gt;1 device, pilih nomor/serial dulu.
   </li>
-  <li><b>Pilih [1] Connect → [1] ShortLeaf → Enter</b> (atau pakai perintah CLI di bagian 2). Tunggu muncul <code>[+] Proxy aktif: 127.0.0.1:9090</code>.</li>
+  <li><b>Pilih [1] Connect → [1] Normal → Enter</b> (atau pakai perintah CLI di bagian 2). Tunggu muncul <code>[+] Proxy aktif: 127.0.0.1:8080</code>. Kalau baru kena <code>-213</code>, pilih <code>[2] ShortLeaf</code>.</li>
   <li><b>Cek Burp</b> → <i>Proxy → HTTP history</i>: request dari aplikasi harus muncul. Matikan Intercept kalau belum mau memodifikasi, lalu pakai <b>Repeater / Intruder</b> sesuai scope.</li>
   <li><b>Selesai? Pilih [2] Disconnect</b> → set <code>http_proxy = :0</code> &amp; hapus <code>adb reverse</code>, internet HP balik normal. (<code>short_leaf_proxy.py</code> tetap menganggur di PC, nggak mengganggu.)</li>
 </ol>
 
 <h2>4. Menu interaktif — ringkasan tiap fitur</h2>
 <div class="grid">
-  <div class="mcard"><b>[1] Connect</b><p>3 mode: ShortLeaf (leaf ≤60d, fix <code>-213</code>), Normal (langsung ke Burp), LAN (ke IP PC). Auto-detect device &amp; start forwarder.</p></div>
-  <div class="mcard"><b>[2] Disconnect</b><p>Set <code>http_proxy :0</code> + hapus <code>adb reverse</code>. Di menu otomatis mendeteksi port <code>9090</code>/<code>8080</code>.</p></div>
+  <div class="mcard"><b>[1] Connect</b><p>3 mode: <b>[1] Normal (recommended)</b>, [2] ShortLeaf (fallback <code>-213</code>, leaf ≤60d), [3] LAN (ke IP PC). Auto-detect device.</p></div>
+  <div class="mcard"><b>[2] Disconnect</b><p>Set <code>http_proxy :0</code> + hapus <code>adb reverse</code> <code>8080</code> &amp; <code>9090</code>.</p></div>
   <div class="mcard"><b>[3] Status</b><p>Cetak <code>http_proxy</code>, daftar <code>adb reverse</code>, dan serial device aktif.</p></div>
   <div class="mcard"><b>[4] Diagnosa cepat</b><p>Cek proxy, reverse, listener <code>:9090</code>/<code>:8080</code>, CA sistem, IP <code>wlan0</code> + kasih kesimpulan &amp; perintah fix.</p></div>
   <div class="mcard"><b>[5] Install CA cert</b><p>Push <code>.crt/.cer</code> ke <code>/sdcard/burp-cert.crt</code> lalu buka dialog install CA Android (butuh PIN).</p></div>
@@ -235,35 +229,39 @@ python adb_burp.py    # Python
 <div class="tree">
 <span class="q">Jalankan [4] Diagnosa / <code>-a diagnose</code></span>
  ├─ <span class="y">http_proxy = :0 / kosong</span> → proxy MATI, internet normal ✅
- └─ <span class="n">http_proxy = 127.0.0.1:9090</span>
-      ├─ <span class="n">adb reverse tcp:9090 HILANG</span>
-      │    └─ <span class="f">FIX:</span> colok kabel + Connect ShortLeaf ulang (atau Disconnect kalau mau lepas Burp)
-      ├─ <span class="n">PC :9090 MATI</span>
-      │    └─ <span class="f">FIX:</span> Connect ShortLeaf (auto-start <code>short_leaf_proxy.py</code>)
+ └─ <span class="n">http_proxy = 127.0.0.1:8080 (Normal — recommended)</span>
+      ├─ <span class="n">adb reverse tcp:8080 HILANG</span>
+      │    └─ <span class="f">FIX:</span> colok kabel + Connect Normal ulang (atau Disconnect kalau mau lepas Burp)
       ├─ <span class="n">PC :8080 MATI</span>
       │    └─ <span class="f">FIX:</span> nyalakan Burp, atau Disconnect
-      └─ <span class="y">semuanya konsisten, tapi error TLS / <code>-213</code></span>
-           └─ <span class="f">FIX:</span> cek <code>&lt;hash&gt;.0</code> di <code>/system/etc/security/cacerts/</code> + import <code>ca.der</code>/<code>server.key.pkcs8.der</code> ke Burp, restart Burp &amp; reboot HP
+      └─ <span class="y">konek, tapi WebView kena <code>-213</code></span>
+           └─ <span class="f">FIX:</span> baru pakai Connect → [2] ShortLeaf + CA 90 hari
+ └─ <span class="n">http_proxy = 127.0.0.1:9090 (ShortLeaf — fallback)</span>
+      ├─ <span class="n">TLS abort / semua HTTPS gagal / "No internet"</span>
+      │    └─ <span class="f">FIX:</span> balik ke <b>Normal</b> ([1] → [1]); ShortLeaf otomatis restart forwarder lama tapi tetap lebih rapuh
+      ├─ <span class="n">PC :9090 MATI</span>
+      │    └─ <span class="f">FIX:</span> Connect → [2] ShortLeaf (auto-restart + start <code>short_leaf_proxy.py</code>)
 </div>
 
 <h3>Troubleshooting cepat</h3>
 <table>
 <tr><th>Gejala</th><th>Penyebab / Fix</th></tr>
-<tr><td><code>ERR_CERT_VALIDITY_TOO_LONG (-213)</code></td><td>Leaf Burp 365 hari → pakai <b>ShortLeaf</b> + CA 90 hari</td></tr>
+<tr><td><code>ERR_CERT_VALIDITY_TOO_LONG (-213)</code></td><td>Leaf Burp 365 hari → baru pakai <b>[2] ShortLeaf</b> + CA 90 hari</td></tr>
+<tr><td>ShortLeaf selalu "No internet" / HTTPS abort</td><td>Forwarder lama ngendap di <code>:9090</code> / ALPN <code>http/1.1</code> → balik ke <b>[1] Normal</b> (recommended); ShortLeaf sekarang auto-restart forwarder lama</td></tr>
 <tr><td>Play Store / download APK stuck 0%</td><td><code>adb shell settings put global http_proxy :0</code>, update, lalu connect lagi</td></tr>
 <tr><td><code>adb reverse</code> kosong</td><td>Cek kabel &amp; <code>adb devices</code>, jalankan Connect ulang</td></tr>
 <tr><td><code>bash: adb_burp.sh</code> permission denied</td><td><code>chmod +x adb_burp.sh</code>; di Windows set <code>ADB_BURP_ADB=/mnt/c/platform-tools/adb.exe</code> kalau WSL</td></tr>
-<tr><td>CLI <code>-Action disconnect</code> nggak hapus reverse <code>9090</code></td><td>Sertakan <code>-ShortLeaf</code> / <code>--short-leaf</code> (atau <code>-p 9090</code>); default port CLI = <code>8080</code></td></tr>
+<tr><td>CLI <code>-Action disconnect</code> nggak hapus reverse <code>9090</code></td><td>Sekarang disconnect otomatis hapus reverse <code>8080</code> &amp; <code>9090</code>, tidak perlu flag tambahan</td></tr>
 </table>
 
 <h2>6. Peta flag per versi</h2>
 <table>
 <tr><th>Fitur</th><th><code>adb_burp.ps1</code> / <code>.bat</code></th><th><code>adb_burp.py</code></th><th><code>adb_burp.sh</code></th></tr>
-<tr><td>Connect ShortLeaf</td><td><code>-ShortLeaf -Action connect</code></td><td><code>--short-leaf -a connect</code></td><td><code>--short-leaf -a connect</code></td></tr>
-<tr><td>Connect Normal</td><td><code>-Action connect</code></td><td><code>-a connect</code></td><td><code>-a connect</code></td></tr>
+<tr><td>Connect Normal (recommended)</td><td><code>-Action connect</code></td><td><code>-a connect</code></td><td><code>-a connect</code></td></tr>
+<tr><td>Connect ShortLeaf (fallback)</td><td><code>-ShortLeaf -Action connect</code></td><td><code>--short-leaf -a connect</code></td><td><code>--short-leaf -a connect</code></td></tr>
 <tr><td>Connect LAN</td><td><code>-Lan -LanHost &lt;ip&gt;</code></td><td><code>--lan --lan-host &lt;ip&gt;</code></td><td><code>--lan --lan-host &lt;ip&gt;</code></td></tr>
 <tr><td>Port Burp / Serial</td><td><code>-Port 8080 -Serial &lt;id&gt;</code></td><td><code>-p 8080 -s &lt;id&gt;</code></td><td><code>-p 8080 -s &lt;id&gt;</code></td></tr>
-<tr><td>Disconnect</td><td><code>-ShortLeaf -Action disconnect</code></td><td><code>--short-leaf -a disconnect</code></td><td><code>--short-leaf -a disconnect</code></td></tr>
+<tr><td>Disconnect (hapus 8080 + 9090)</td><td><code>-Action disconnect</code></td><td><code>-a disconnect</code></td><td><code>-a disconnect</code></td></tr>
 <tr><td>Status</td><td><code>-Action status</code></td><td><code>-a status</code></td><td><code>-a status</code></td></tr>
 <tr><td>Diagnosa</td><td><code>-Interactive</code> → <code>[4]</code></td><td><code>-a diagnose</code></td><td><code>-a diagnose</code></td></tr>
 <tr><td>Install cert</td><td><code>-Action cert -CertPath &lt;file&gt;</code></td><td><code>-a cert --cert-path &lt;file&gt;</code></td><td><code>-a cert --cert-path &lt;file&gt;</code></td></tr>
