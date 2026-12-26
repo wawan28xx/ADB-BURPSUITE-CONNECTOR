@@ -1,0 +1,390 @@
+<#
+.SYNOPSIS
+    Hubungkan / putuskan Android (USB/ADB) ke Burp Suite proxy — interaktif atau CLI.
+.DESCRIPTION
+    Mode default (tanpa argumen di terminal): menu interaktif dengan pilihan
+    Connect / Disconnect / Status / Diagnosa / Install CA / Generate Short CA.
+    Semua parameter lama tetap bekerja untuk scripting & otomasi (non-interaktif).
+
+    Connect default: adb reverse (device 127.0.0.1:<Port> -> PC 127.0.0.1:<Port>)
+    lalu set global http_proxy. Cocok buat Burp listener default 127.0.0.1:8080.
+
+    -ShortLeaf: jalankan forwarder short_leaf_proxy.py (127.0.0.1:9090 -> Burp 8080)
+    dengan leaf cert <=60 hari (solusi net::ERR_CERT_VALIDITY_TOO_LONG / -213
+    pada Android WebView 159+ & Cronet / Play Integrity).
+
+    Mode -Lan: set proxy langsung ke IP LAN PC (Burp harus bind All interfaces).
+.PARAMETER Action
+    connect (default) | disconnect | status | cert
+.PARAMETER Interactive
+    Paksa buka menu interaktif (biarpun ada parameter lain sebagai default).
+.PARAMETER Serial
+    Serial device kalau >1 Android nyambung. Kosong = auto pilih satu-satunya device.
+.PARAMETER Port
+    Port Burp listener (default 8080). Pada -ShortLeaf, ini port Burp upstream;
+    forwarder selalu listen di 9090.
+.PARAMETER Lan
+    Pakai IP LAN PC instead of adb reverse (Burp wajib bind *:<Port>).
+.PARAMETER ShortLeaf
+    Aktifkan short-leaf TLS forwarder (leaf <=60 hari).
+.PARAMETER LanHost
+    Override IP LAN PC saat memakai -Lan.
+.PARAMETER CertPath
+    Path file .crt/.cer Burp buat di-push & dibuka dialog install CA.
+.PARAMETER Adb
+    Path adb.exe (auto: PATH lalu C:\platform-tools\adb.exe).
+.EXAMPLE
+    .\adb_burp.ps1                                # menu interaktif
+    .\adb_burp.ps1 -Interactive                   # paksa menu interaktif
+    .\adb_burp.ps1 -ShortLeaf -Action connect -Serial 9433da59
+    .\adb_burp.ps1 -ShortLeaf -Action disconnect -Serial 9433da59
+    .\adb_burp.ps1 -Action status -Serial 9433da59
+    .\adb_burp.ps1 -Action cert -CertPath C:\Burp\cacert.crt
+    .\adb_burp.ps1 -Lan -Port 8081 -Serial 9433da59
+.NOTES
+    Dokumentasi lengkap: ADB_BURP_README.md (direktori yang sama).
+    Hanya gunakan pada perangkat & akun milik sendiri / dengan izin tertulis.
+#>
+param(
+    [ValidateSet('connect', 'disconnect', 'status', 'cert')]
+    [string]$Action = 'connect',
+    [switch]$Interactive,
+    [string]$Serial = '',
+    [int]$Port = 8080,
+    [switch]$Lan,
+    [switch]$ShortLeaf,
+    [string]$LanHost = '',
+    [string]$CertPath = '',
+    [string]$Adb = ''
+)
+
+$ErrorActionPreference = 'Stop'
+
+function Write-Info($m) { Write-Host "[*] $m" -ForegroundColor Cyan }
+function Write-Ok($m)   { Write-Host "[+] $m" -ForegroundColor Green }
+function Write-Warn($m) { Write-Host "[!] $m" -ForegroundColor Yellow }
+function Write-Err($m)  { Write-Host "[-] $m" -ForegroundColor Red }
+
+# --- cari adb ---
+if (-not $Adb) {
+    $cmd = Get-Command adb -ErrorAction SilentlyContinue
+    if ($cmd) { $Adb = $cmd.Source }
+    elseif (Test-Path 'C:\platform-tools\adb.exe') { $Adb = 'C:\platform-tools\adb.exe' }
+    else { Write-Err 'adb.exe nggak ketemu. Pasang -Adb "C:\path\adb.exe"'; exit 1 }
+}
+if (-not (Test-Path $Adb)) { Write-Err "adb nggak ada: $Adb"; exit 1 }
+
+function Invoke-Adb([string[]]$AdbArgs, [switch]$Quiet) {
+    $out = & $Adb @AdbArgs 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        if (-not $Quiet) { Write-Err "adb gagal: adb $($AdbArgs -join ' ') -> $out" }
+        return $null
+    }
+    return ($out | Out-String).Trim()
+}
+
+function Get-Devices {
+    $devRaw = Invoke-Adb @('devices')
+    if ($null -eq $devRaw) { return @() }
+    return @($devRaw -split "`r?`n" | Select-Object -Skip 1 | ForEach-Object {
+        if ($_ -match '^(\S+)\s+(device|unauthorized|offline|recovery|sideload)\s*$') {
+            [pscustomobject]@{ Serial = $Matches[1]; State = $Matches[2] }
+        }
+    } | Where-Object { $_.State -eq 'device' })
+}
+
+function Resolve-Serial {
+    param([string]$Wanted = '', [switch]$AllowPrompt)
+    $devices = Get-Devices
+
+    if ($Wanted) {
+        if ($devices.Serial -notcontains $Wanted) {
+            Write-Err "Serial $Wanted nggak ada di daftar device:"
+            $devices | Format-Table | Out-Host
+            return $null
+        }
+        return $Wanted
+    }
+    if ($devices.Count -eq 0) {
+        Write-Err 'Nggak ada device Android yang ready (cek USB debugging / authorize)'
+        return $null
+    }
+    if ($devices.Count -eq 1) { return $devices[0].Serial }
+    if (-not $AllowPrompt) {
+        Write-Err "Ada $($devices.Count) device, tentukan -Serial:"
+        $devices | Format-Table | Out-Host
+        return $null
+    }
+
+    Write-Host "`nPilih device:" -ForegroundColor Cyan
+    for ($i = 0; $i -lt $devices.Count; $i++) {
+        Write-Host ("  [{0}] {1}  ({2})" -f ($i + 1), $devices[$i].Serial, $devices[$i].State)
+    }
+    $raw = (Read-Host "Nomor [1]").Trim()
+    $idx = 0
+    if ($raw -and (-not [int]::TryParse($raw, [ref]$idx) -or $idx -lt 1 -or $idx -gt $devices.Count)) {
+        Write-Warn 'Pilihan nggak valid, pakai device pertama'
+        $idx = 1
+    }
+    return $devices[$idx - 1].Serial
+}
+
+function Show-DeviceInfo([string]$S) {
+    $adbBase = @('-s', $S)
+    $model = Invoke-Adb ($adbBase + @('shell', 'getprop', 'ro.product.model')) -Quiet
+    $android = Invoke-Adb ($adbBase + @('shell', 'getprop', 'ro.build.version.release')) -Quiet
+    Write-Info "Device: $S ($model, Android $android)"
+    return [pscustomobject]@{ Model = $model; Android = $android }
+}
+
+function Get-LanIPv4 {
+    $ips = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' -and $_.PrefixOrigin -ne 'WellKnown' } |
+        Sort-Object -Property InterfaceIndex
+    return @($ips | Select-Object -ExpandProperty IPAddress)
+}
+
+# --- aksi ---
+function Invoke-Connect {
+    param([string]$S, [int]$P, [switch]$SL, [switch]$UseLan, [string]$HostOverride)
+
+    if ($SL) {
+        $proxyScript = Join-Path $PSScriptRoot 'short_leaf_proxy.py'
+        if (-not (Test-Path $proxyScript)) { Write-Err "Forwarder nggak ada: $proxyScript"; return }
+        $already = Get-NetTCPConnection -LocalPort 9090 -State Listen -ErrorAction SilentlyContinue
+        if (-not $already) {
+            Write-Info 'Start short_leaf_proxy.py (127.0.0.1:9090 -> Burp 127.0.0.1:8080)'
+            Start-Process -FilePath 'python' -ArgumentList @('-u', "`"$proxyScript`"", '--port', '9090', '--burp', "127.0.0.1:$P", '--days', '60') -WindowStyle Hidden
+            Start-Sleep -Seconds 2
+        }
+        $P = 9090
+        # Captive portal detection sering mengganggu Finsky/Play Integrity saat proxy berubah
+        $null = Invoke-Adb (@('-s', $S) + @('shell', 'settings', 'put', 'global', 'captive_portal_mode', '0')) -Quiet
+        $null = Invoke-Adb (@('-s', $S) + @('shell', 'settings', 'put', 'global', 'captive_portal_detection_enabled', '0')) -Quiet
+        Write-Warn 'Pastikan CA d6344736.0 (Burp Short CA, 90 hari) terpasang di /system/etc/security/cacerts/'
+    }
+    if ($UseLan) {
+        if ($HostOverride) {
+            $hostIp = $HostOverride
+        }
+        else {
+            $ips = Get-LanIPv4
+            if ($ips.Count -eq 0) { Write-Err 'IP LAN nggak ketemu, kasih -LanHost <ip>'; return }
+            $hostIp = $ips[0]
+            if ($ips.Count -gt 1) { Write-Warn "Beberapa IP LAN: $($ips -join ', ') -> pakai $hostIp (ganti -LanHost kalau perlu)" }
+        }
+        Write-Warn "Mode LAN: pastikan Burp Proxy listener bind ke All interfaces (*:$P), bukan 127.0.0.1 saja"
+        $proxyTarget = "${hostIp}:$P"
+    }
+    else {
+        Write-Info "adb reverse tcp:$P tcp:$P  (device -> PC Burp 127.0.0.1:$P)"
+        $null = Invoke-Adb (@('-s', $S) + @('reverse', "tcp:$P", "tcp:$P"))
+        $proxyTarget = "127.0.0.1:$P"
+    }
+
+    $null = Invoke-Adb (@('-s', $S) + @('shell', 'settings', 'put', 'global', 'http_proxy', $proxyTarget))
+    $check = Invoke-Adb (@('-s', $S) + @('shell', 'settings', 'get', 'global', 'http_proxy'))
+    if ($check -eq $proxyTarget) { Write-Ok "Proxy aktif: $check" }
+    else { Write-Err "Proxy nggak ke-set. Hasil: $check"; return }
+
+    Write-Warn 'HTTPS butuh CA Burp terpasang. Buka http://burp di device, atau: .\adb_burp.ps1 -Action cert'
+    Write-Warn 'Android 7+ cuma percaya user CA kalau app punya networkSecurityConfig trust user / cert dipindah ke system store'
+    Write-Info 'Cek di Burp: Proxy > HTTP history. Selesai? jalankan: .\adb_burp.ps1 -ShortLeaf -Action disconnect'
+}
+
+function Invoke-Disconnect {
+    param([string]$S, [int]$P, [switch]$SL)
+    $null = Invoke-Adb (@('-s', $S) + @('shell', 'settings', 'put', 'global', 'http_proxy', ':0')) -Quiet
+    $null = Invoke-Adb (@('-s', $S) + @('reverse', '--remove', "tcp:$P")) -Quiet
+    if ($SL) { $null = Invoke-Adb (@('-s', $S) + @('reverse', '--remove', 'tcp:9090')) -Quiet }
+    $check = Invoke-Adb (@('-s', $S) + @('shell', 'settings', 'get', 'global', 'http_proxy'))
+    Write-Ok "Proxy dimatikan (http_proxy='$check'), reverse tcp:$P dihapus"
+    Write-Info 'Catatan: proses short_leaf_proxy.py di PC tetap jalan (tidak mengganggu internet HP).'
+}
+
+function Invoke-Status {
+    param([string]$S)
+    $proxy = Invoke-Adb (@('-s', $S) + @('shell', 'settings', 'get', 'global', 'http_proxy'))
+    Write-Host "  http_proxy : $proxy"
+    $rev = Invoke-Adb (@('-s', $S) + @('reverse', '--list')) -Quiet
+    $revOneLine = if ($rev) { ($rev -split "`r?`n") -join '; ' } else { '-' }
+    Write-Host "  adb reverse : $revOneLine"
+    $tcp = Invoke-Adb (@('-s', $S) + @('shell', 'getprop', 'net.tcp.buffersize.default')) -Quiet
+    Write-Host "  device      : $S"
+}
+
+function Invoke-Cert {
+    param([string]$S, [string]$C)
+    if ($C) {
+        if (-not (Test-Path $C)) { Write-Err "File cert nggak ada: $C"; return }
+        Write-Info 'Push cert -> /sdcard/burp-cert.crt'
+        $null = Invoke-Adb (@('-s', $S) + @('push', $C, '/sdcard/burp-cert.crt'))
+        $null = Invoke-Adb (@('-s', $S) + @('shell', 'am', 'start',
+            '-a', 'android.intent.action.VIEW',
+            '-t', 'application/x-x509-ca-cert',
+            '-d', 'file:///sdcard/burp-cert.crt'))
+        Write-Ok 'Dialog install CA cert dibuka di device (pilih CA certificate, butuh PIN)'
+    }
+    else {
+        Write-Info 'Download cert lewat browser device: http://burp (atau http://127.0.0.1:<port>/cer)'
+        Write-Info 'Lalu rename .der -> .crt, buka file & install sebagai CA certificate'
+        Write-Info 'Atau kasih path: .\adb_burp.ps1 -Action cert -CertPath C:\Burp\cacert.crt'
+    }
+    Write-Warn 'Root/Magisk: pasang MagiskTrustUserCerts supaya app non-NSC trust user CA (Android 7+)'
+}
+
+function Invoke-Diagnose {
+    param([string]$S)
+    Write-Host "`n=== DIAGNOSA ===" -ForegroundColor Cyan
+    $proxy = Invoke-Adb (@('-s', $S) + @('shell', 'settings', 'get', 'global', 'http_proxy')) -Quiet
+    $rev = Invoke-Adb (@('-s', $S) + @('reverse', '--list')) -Quiet
+    Write-Host "  http_proxy  : $proxy"
+    Write-Host "  adb reverse : $(if ($rev) { ($rev -split "`r?`n") -join '; ' } else { '-' })"
+
+    $p9090 = Get-NetTCPConnection -LocalPort 9090 -State Listen -ErrorAction SilentlyContinue
+    $p8080 = Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue
+    Write-Host "  PC :9090    : $(if ($p9090) { 'LISTEN (PID ' + ($p9090[0].OwningProcess -join ',') + ')' } else { 'MATI' })"
+    Write-Host "  PC :8080    : $(if ($p8080) { 'LISTEN (PID ' + ($p8080[0].OwningProcess -join ',') + ')' } else { 'MATI' })"
+
+    $fw = Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -like '*short_leaf_proxy.py*' }
+    Write-Host "  forwarder   : $(if ($fw) { 'JALAN (PID ' + ($fw.ProcessId -join ',') + ')' } else { 'MATI' })"
+    $burp = Get-Process -Name java -ErrorAction SilentlyContinue
+    Write-Host "  Burp (java) : $(if ($burp) { 'JALAN (PID ' + ($burp.Id -join ',') + ')' } else { 'MATI' })"
+
+    $cas = Invoke-Adb (@('-s', $S) + @('shell', 'su', '-c', 'ls /system/etc/security/cacerts/')) -Quiet
+    if ($cas) {
+        $hasShort = ($cas -split "`r?`n") -contains 'd6344736.0'
+        $hasBurp = ($cas -split "`r?`n") -contains '9a5ba575.0'
+        Write-Host "  system CA   : Burp=$hasBurp  ShortCA=$hasShort"
+    }
+
+    $ipRaw = Invoke-Adb (@('-s', $S) + @('shell', 'ip', 'addr', 'show', 'wlan0')) -Quiet
+    $ipLine = (($ipRaw -split "`r?`n") | Select-String 'inet ' | Select-Object -First 1).Line.Trim()
+    Write-Host "  IP wlan0    : $ipLine"
+
+    Write-Host "`nKesimpulan cepat:"
+    if ($proxy -eq ':0' -or -not $proxy) {
+        Write-Ok 'Proxy device MATI -> internet app seharusnya normal (tanpa Burp).'
+    }
+    elseif ($proxy -match '127\.0\.0\.1:9090' -and -not $rev) {
+        Write-Err 'PENYEBAB: http_proxy aktif tapi adb reverse tcp:9090 HILANG -> app "no internet".'
+        Write-Info "Fix: .\adb_burp.ps1 -ShortLeaf -Action connect -Serial $S"
+    }
+    elseif ($proxy -match '127\.0\.0\.1:9090' -and -not $p9090) {
+        Write-Err 'PENYEBAB: forwarder short_leaf_proxy.py (:9090) di PC MATI.'
+        Write-Info "Fix: .\adb_burp.ps1 -ShortLeaf -Action connect -Serial $S"
+    }
+    elseif ($proxy -match '127\.0\.0\.1:8080' -and -not $p8080) {
+        Write-Err 'PENYEBAB: Burp (:8080) di PC MATI.'
+        Write-Info "Fix: nyalakan Burp, atau matikan proxy: .\adb_burp.ps1 -Action disconnect -Serial $S"
+    }
+    else {
+        Write-Info 'Proxy, reverse, dan listener PC kelihatan konsisten. Kalau masih gagal: cek CA / Burp TLS errors.'
+    }
+    Write-Host ''
+}
+
+function Invoke-ShortCA {
+    param([string]$S)
+    $script = Join-Path $PSScriptRoot 'gen_burp_short_ca.py'
+    if (-not (Test-Path $script)) { Write-Err "Script nggak ada: $script"; return }
+    $days = (Read-Host "Masa berlaku CA (hari) [90]").Trim()
+    if (-not $days) { $days = '90' }
+    $remove = (Read-Host "Hapus hash CA lama? (mis. 9a5ba575, kosongkan kalau tidak)").Trim()
+    $argList = @($script, '--days', $days, '--install', '--serial', $S)
+    if ($remove) { $argList += @('--remove-old', $remove) }
+    Write-Info "Jalankan: python $($argList -join ' ')"
+    & python @argList
+    Write-Warn 'Import ca.der + server.key.pkcs8.der ke Burp, restart Burp, reboot device, lalu connect ulang.'
+}
+
+# --- menu interaktif ---
+function Start-InteractiveMenu {
+    $curSerial = $Serial
+    while ($true) {
+        Write-Host ''
+        Write-Host '========================================' -ForegroundColor Cyan
+        Write-Host '   ADB <-> BURP  (INTERACTIVE)' -ForegroundColor Cyan
+        Write-Host '========================================' -ForegroundColor Cyan
+        if ($curSerial) { Write-Host "  Device aktif: $curSerial" -ForegroundColor DarkGray }
+        Write-Host '  [1] Connect   (ShortLeaf / Normal / LAN)'
+        Write-Host '  [2] Disconnect (matikan proxy & hapus reverse)'
+        Write-Host '  [3] Status'
+        Write-Host '  [4] Diagnosa cepat (kenapa gak ada internet?)'
+        Write-Host '  [5] Install CA cert (push + buka dialog)'
+        Write-Host '  [6] Generate / install Burp Short CA (root)'
+        Write-Host '  [7] Ganti / pilih device'
+        Write-Host '  [0] Keluar'
+        $choice = (Read-Host "`nPilih menu [1]").Trim()
+        if ($choice -eq '0' -or $choice -eq 'q' -or $choice -eq 'exit') { break }
+
+        if ($choice -ne '7' -and -not $curSerial) {
+            $curSerial = Resolve-Serial -AllowPrompt
+            if (-not $curSerial) { continue }
+            $null = Show-DeviceInfo $curSerial
+        }
+
+        switch ($choice) {
+            '' { $choice = '1' }
+            '1' {
+                Write-Host "`n-- Mode connect --" -ForegroundColor Cyan
+                Write-Host '  [1] ShortLeaf  (recommended: WebView 159+ / Cronet / -213 fix)'
+                Write-Host '  [2] Normal     (adb reverse -> Burp 127.0.0.1:8080)'
+                Write-Host '  [3] LAN        (proxy ke IP PC, Burp bind All interfaces)'
+                $m = (Read-Host 'Pilih mode [1]').Trim()
+                if (-not $m) { $m = '1' }
+                $sl = ($m -eq '1'); $lan = ($m -eq '3')
+                $defPort = if ($sl) { '8080' } else { '8080' }
+                $pRaw = (Read-Host "Port listener Burp di PC [$defPort]").Trim()
+                $p = 8080
+                if ($pRaw -and -not [int]::TryParse($pRaw, [ref]$p)) { Write-Warn 'Port nggak valid, pakai 8080'; $p = 8080 }
+                $hostOverride = ''
+                if ($lan) { $hostOverride = (Read-Host 'IP LAN PC (kosongkan = auto)').Trim() }
+                Invoke-Connect -S $curSerial -P $p -SL:$sl -UseLan:$lan -HostOverride $hostOverride
+            }
+            '2' {
+                $rev = Invoke-Adb (@('-s', $curSerial) + @('reverse', '--list')) -Quiet
+                $def = '8080'
+                if ($rev -match 'tcp:9090') { $def = '9090' }
+                elseif ($rev -match 'tcp:8080') { $def = '8080' }
+                $pRaw = (Read-Host "Hapus reverse tcp:<port> [$def]").Trim()
+                $p = 0
+                if ($pRaw -and -not [int]::TryParse($pRaw, [ref]$p)) { Write-Warn 'Port nggak valid'; continue }
+                if (-not $pRaw) { $p = [int]$def }
+                Invoke-Disconnect -S $curSerial -P $p -SL:($p -eq 9090)
+            }
+            '3' { Invoke-Status -S $curSerial }
+            '4' { Invoke-Diagnose -S $curSerial }
+            '5' {
+                $c = (Read-Host 'Path file .crt/.cer (kosongkan = instruksi manual)').Trim()
+                Invoke-Cert -S $curSerial -C $c
+            }
+            '6' { Invoke-ShortCA -S $curSerial }
+            '7' {
+                $newSerial = Resolve-Serial -AllowPrompt
+                if ($newSerial) { $curSerial = $newSerial; $null = Show-DeviceInfo $curSerial }
+            }
+            default { Write-Warn "Menu '$choice' nggak dikenal" }
+        }
+    }
+}
+
+# --- entry point ---
+$autoInteractive = ($PSBoundParameters.Count -eq 0 -and -not [Console]::IsInputRedirected)
+if ($Interactive -or $autoInteractive) {
+    Start-InteractiveMenu
+    exit 0
+}
+
+$resolved = Resolve-Serial -Wanted $Serial
+if (-not $resolved) { exit 1 }
+$Serial = $resolved
+$null = Show-DeviceInfo $Serial
+
+switch ($Action) {
+    'connect'    { Invoke-Connect -S $Serial -P $Port -SL:$ShortLeaf -UseLan:$Lan -HostOverride $LanHost }
+    'disconnect' { Invoke-Disconnect -S $Serial -P $Port -SL:$ShortLeaf }
+    'status'     { Invoke-Status -S $Serial }
+    'cert'       { Invoke-Cert -S $Serial -C $CertPath }
+}

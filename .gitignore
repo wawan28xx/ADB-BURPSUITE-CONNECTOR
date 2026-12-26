@@ -1,0 +1,10 @@
+# Burp / ADB proxy local CA & private keys (JANGAN commit!)
+ca-short/
+proxy_capture.log
+*.burp
+*.der
+*.pem
+*.pkcs8
+*.key
+*.crt
+*.cer
