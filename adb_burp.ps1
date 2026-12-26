@@ -95,12 +95,12 @@ function Get-Devices {
 
 function Resolve-Serial {
     param([string]$Wanted = '', [switch]$AllowPrompt)
-    $devices = Get-Devices
+    $devices = @(Get-Devices)
 
     if ($Wanted) {
         if ($devices.Serial -notcontains $Wanted) {
             Write-Err "Serial $Wanted nggak ada di daftar device:"
-            $devices | Format-Table | Out-Host
+            $devices | Format-Table -AutoSize | Out-Host
             return $null
         }
         return $Wanted
@@ -109,21 +109,30 @@ function Resolve-Serial {
         Write-Err 'Nggak ada device Android yang ready (cek USB debugging / authorize)'
         return $null
     }
-    if ($devices.Count -eq 1) { return $devices[0].Serial }
+    if ($devices.Count -eq 1) {
+        Write-Info "Auto-pilih satu-satunya device: $($devices[0].Serial)"
+        return $devices[0].Serial
+    }
     if (-not $AllowPrompt) {
         Write-Err "Ada $($devices.Count) device, tentukan -Serial:"
-        $devices | Format-Table | Out-Host
+        $devices | Format-Table -AutoSize | Out-Host
         return $null
     }
 
-    Write-Host "`nPilih device:" -ForegroundColor Cyan
+    Write-Host "`nPilih device (ketik nomor, Enter = 1):" -ForegroundColor Cyan
     for ($i = 0; $i -lt $devices.Count; $i++) {
-        Write-Host ("  [{0}] {1}  ({2})" -f ($i + 1), $devices[$i].Serial, $devices[$i].State)
+        $label = $devices[$i].Serial
+        try {
+            $model = (Invoke-Adb -S $label @('shell', 'getprop', 'ro.product.model') 2>$null)
+            if ($model) { $label = "$label  ($model)" }
+        } catch {}
+        Write-Host ("  [{0}] {1}" -f ($i + 1), $label)
     }
     $raw = (Read-Host "Nomor [1]").Trim()
+    if (-not $raw) { $raw = '1' }
     $idx = 0
-    if ($raw -and (-not [int]::TryParse($raw, [ref]$idx) -or $idx -lt 1 -or $idx -gt $devices.Count)) {
-        Write-Warn 'Pilihan nggak valid, pakai device pertama'
+    if (-not [int]::TryParse($raw, [ref]$idx) -or $idx -lt 1 -or $idx -gt $devices.Count) {
+        Write-Warn "Pilihan '$raw' nggak valid, pakai device pertama"
         $idx = 1
     }
     return $devices[$idx - 1].Serial
@@ -189,7 +198,9 @@ function Invoke-Connect {
 
     Write-Warn 'HTTPS butuh CA Burp terpasang. Buka http://burp di device, atau: .\adb_burp.ps1 -Action cert'
     Write-Warn 'Android 7+ cuma percaya user CA kalau app punya networkSecurityConfig trust user / cert dipindah ke system store'
-    Write-Info 'Cek di Burp: Proxy > HTTP history. Selesai? jalankan: .\adb_burp.ps1 -ShortLeaf -Action disconnect'
+    Write-Info 'NEXT: buka Burp > Proxy > Intercept OFF, lalu Proxy > HTTP history untuk lihat request.'
+    Write-Info '      Buka aplikasi target di HP sekarang. Kalau request sudah muncul, lanjut uji di Repeater/Intruder sesuai scope.'
+    Write-Info 'SELESAI? Matikan proxy supaya internet HP normal: pilih menu [2] Disconnect, atau jalankan: .\adb_burp.ps1 -ShortLeaf -Action disconnect'
 }
 
 function Invoke-Disconnect {
@@ -330,17 +341,25 @@ function Start-InteractiveMenu {
             '1' {
                 Write-Host "`n-- Mode connect --" -ForegroundColor Cyan
                 Write-Host '  [1] ShortLeaf  (recommended: WebView 159+ / Cronet / -213 fix)'
-                Write-Host '  [2] Normal     (adb reverse -> Burp 127.0.0.1:8080)'
+                Write-Host '      Alur: HP -> adb reverse tcp:9090 -> short_leaf_proxy.py -> Burp :8080'
+                Write-Host '  [2] Normal     (adb reverse -> Burp 127.0.0.1:8080 langsung)'
                 Write-Host '  [3] LAN        (proxy ke IP PC, Burp bind All interfaces)'
-                $m = (Read-Host 'Pilih mode [1]').Trim()
+                $m = (Read-Host 'Pilih mode [1=ShortLeaf / 2=Normal / 3=LAN, Enter=1]').Trim()
                 if (-not $m) { $m = '1' }
                 $sl = ($m -eq '1'); $lan = ($m -eq '3')
-                $defPort = if ($sl) { '8080' } else { '8080' }
-                $pRaw = (Read-Host "Port listener Burp di PC [$defPort]").Trim()
+                $defPort = '8080'
+                $pRaw = (Read-Host "Port listener Burp di PC (biasanya 8080; Enter=$defPort)").Trim()
                 $p = 8080
                 if ($pRaw -and -not [int]::TryParse($pRaw, [ref]$p)) { Write-Warn 'Port nggak valid, pakai 8080'; $p = 8080 }
                 $hostOverride = ''
-                if ($lan) { $hostOverride = (Read-Host 'IP LAN PC (kosongkan = auto)').Trim() }
+                if ($lan) { $hostOverride = (Read-Host 'IP LAN PC (kosongkan = auto-detect)').Trim() }
+                if ($sl) {
+                    Write-Info "Akan: start forwarder 127.0.0.1:9090 -> Burp 127.0.0.1:$p, lalu adb reverse tcp:9090 tcp:9090, lalu set http_proxy=127.0.0.1:9090"
+                } elseif ($lan) {
+                    Write-Info "Akan: set http_proxy ke IP LAN PC:$p (Burp wajib bind All interfaces)"
+                } else {
+                    Write-Info "Akan: adb reverse tcp:$p tcp:$p, lalu set http_proxy=127.0.0.1:$p"
+                }
                 Invoke-Connect -S $curSerial -P $p -SL:$sl -UseLan:$lan -HostOverride $hostOverride
             }
             '2' {
@@ -348,7 +367,9 @@ function Start-InteractiveMenu {
                 $def = '8080'
                 if ($rev -match 'tcp:9090') { $def = '9090' }
                 elseif ($rev -match 'tcp:8080') { $def = '8080' }
-                $pRaw = (Read-Host "Hapus reverse tcp:<port> [$def]").Trim()
+                Write-Host "  Akan: matikan http_proxy device + hapus adb reverse tcp:<port>." -ForegroundColor DarkGray
+                Write-Host "  (Forwarder short_leaf_proxy.py di PC tidak ikut dimatikan)" -ForegroundColor DarkGray
+                $pRaw = (Read-Host "Hapus reverse tcp:<port> (Enter=$def)").Trim()
                 $p = 0
                 if ($pRaw -and -not [int]::TryParse($pRaw, [ref]$p)) { Write-Warn 'Port nggak valid'; continue }
                 if (-not $pRaw) { $p = [int]$def }

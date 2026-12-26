@@ -72,15 +72,19 @@ resolve_serial() {
   fi
   local count; count="$(echo "$list" | grep -c . || true)"
   if [[ "$count" -eq 0 ]]; then err "Tidak ada device Android yang ready"; return 1; fi
-  if [[ "$count" -eq 1 ]]; then SERIAL="$(echo "$list" | head -n1)"; return 0; fi
+  if [[ "$count" -eq 1 ]]; then SERIAL="$(echo "$list" | head -n1)"; info "Auto-pilih satu-satunya device: $SERIAL"; return 0; fi
   if [[ "$allow_prompt" -eq 0 ]]; then err "Ada $count device, tentukan -s <serial>:"; echo "$list"; return 1; fi
-  echo -e "\n${C}Pilih device:${N}"
+  echo -e "\n${C}Pilih device (ketik nomor, Enter = 1):${N}"
   local i=1
-  while IFS= read -r d; do printf "  [%d] %s\n" "$i" "$d"; i=$((i+1)); done <<< "$list"
+  while IFS= read -r d; do
+    local model; model="$("$ADB" -s "$d" shell getprop ro.product.model 2>/dev/null | tr -d '\r')"
+    [[ -n "$model" ]] && printf "  [%d] %s  (%s)\n" "$i" "$d" "$model" || printf "  [%d] %s\n" "$i" "$d"
+    i=$((i+1))
+  done <<< "$list"
   local n="1"; read -rp "Nomor [1]: " n || true
   [[ -z "$n" ]] && n=1
   if ! [[ "$n" =~ ^[0-9]+$ ]] || (( n < 1 || n > count )); then
-    warn "Pilihan tidak valid, pakai device pertama"; n=1
+    warn "Pilihan '$n' tidak valid, pakai device pertama"; n=1
   fi
   SERIAL="$(echo "$list" | sed -n "${n}p")"
 }
@@ -141,7 +145,9 @@ do_connect() {
   local check; check="$(get_proxy)"
   if [[ "$check" == "$target" ]]; then ok "Proxy aktif: $check"; else err "Proxy tidak ke-set: $check"; return; fi
   warn "HTTPS butuh CA Burp terpasang (http://burp atau menu [5])"
-  info "Cek Burp > Proxy > HTTP history. Selesai? ./adb_burp.sh --short-leaf -a disconnect -s $SERIAL"
+  info "NEXT: buka Burp > Proxy > Intercept OFF, lalu Proxy > HTTP history untuk lihat request."
+  info "      Buka aplikasi target di HP sekarang. Kalau request sudah muncul, lanjut uji di Repeater/Intruder sesuai scope."
+  info "SELESAI? Matikan proxy supaya internet HP normal: pilih menu [2], atau ./adb_burp.sh --short-leaf -a disconnect -s $SERIAL"
 }
 
 do_disconnect() {
@@ -241,14 +247,24 @@ menu() {
         case "$c" in
           1)
             echo -e "\n${C}-- Mode connect --${N}"
-            echo "  [1] ShortLeaf  (recommended)"; echo "  [2] Normal"; echo "  [3] LAN"
-            local m="1"; read -rp "Pilih mode [1]: " m || true; m="${m:-1}"
+            echo "  [1] ShortLeaf  (recommended: WebView 159+ / Cronet / -213 fix)"
+            echo "      Alur: HP -> adb reverse tcp:9090 -> short_leaf_proxy.py -> Burp :8080"
+            echo "  [2] Normal     (adb reverse -> Burp 127.0.0.1:8080 langsung)"
+            echo "  [3] LAN        (proxy ke IP PC, Burp bind All interfaces)"
+            local m="1"; read -rp "Pilih mode [1=ShortLeaf / 2=Normal / 3=LAN, Enter=1]: " m || true; m="${m:-1}"
             local sl=0 lan=0; [[ "$m" == "1" ]] && sl=1; [[ "$m" == "3" ]] && lan=1
             local p_raw="" p=8080
-            read -rp "Port listener Burp di PC [8080]: " p_raw || true
+            read -rp "Port listener Burp di PC (biasanya 8080; Enter=8080): " p_raw || true
             [[ "$p_raw" =~ ^[0-9]+$ ]] && p="$p_raw"
             local old_lan_host="$LAN_HOST"; LAN_HOST=""
-            if [[ "$lan" -eq 1 ]]; then read -rp "IP LAN PC (kosongkan = auto): " LAN_HOST || true; fi
+            if [[ "$lan" -eq 1 ]]; then read -rp "IP LAN PC (kosongkan = auto-detect): " LAN_HOST || true; fi
+            if [[ "$sl" -eq 1 ]]; then
+              info "Akan: start forwarder 127.0.0.1:9090 -> Burp 127.0.0.1:$p, lalu adb reverse tcp:9090 tcp:9090, lalu set http_proxy=127.0.0.1:9090"
+            elif [[ "$lan" -eq 1 ]]; then
+              info "Akan: set http_proxy ke IP LAN PC:$p (Burp wajib bind All interfaces)"
+            else
+              info "Akan: adb reverse tcp:$p tcp:$p, lalu set http_proxy=127.0.0.1:$p"
+            fi
             do_connect "$sl" "$lan"
             LAN_HOST="$old_lan_host"
             ;;

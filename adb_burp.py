@@ -91,20 +91,29 @@ def resolve_serial(adb: str, wanted: str = "", allow_prompt: bool = False):
         err("Tidak ada device Android yang ready (cek USB debugging / authorize)")
         return ""
     if len(devices) == 1:
+        info(f"Auto-pilih satu-satunya device: {devices[0]}")
         return devices[0]
     if not allow_prompt:
         err(f"Ada {len(devices)} device, tentukan --serial: {devices}")
         return ""
-    print("\nPilih device:", flush=True)
+    print("\nPilih device (ketik nomor, Enter = 1):", flush=True)
     for i, s in enumerate(devices, 1):
-        print(f"  [{i}] {s}")
-    raw = input("Nomor [1]: ").strip()
+        label = s
+        try:
+            r = run([adb, "-s", s, "shell", "getprop", "ro.product.model"], timeout=5)
+            model = (r.stdout or "").strip()
+            if model:
+                label = f"{s}  ({model})"
+        except Exception:
+            pass
+        print(f"  [{i}] {label}")
+    raw = input("Nomor [1]: ").strip() or "1"
     try:
-        idx = int(raw) if raw else 1
+        idx = int(raw)
         if idx < 1 or idx > len(devices):
             raise ValueError
     except ValueError:
-        warn("Pilihan tidak valid, pakai device pertama")
+        warn(f"Pilihan '{raw}' nggak valid, pakai device pertama")
         idx = 1
     return devices[idx - 1]
 
@@ -192,7 +201,9 @@ def connect(adb: str, serial: str, port: int, short_leaf: bool, lan: bool, lan_h
         err(f"Proxy tidak ke-set. Hasil: {check}")
         return
     warn("HTTPS butuh CA Burp terpasang (http://burp atau menu [5])")
-    info(f"Cek di Burp: Proxy > HTTP history. Selesai? python adb_burp.py --short-leaf -a disconnect -s {serial}")
+    info("NEXT: buka Burp > Proxy > Intercept OFF, lalu Proxy > HTTP history untuk lihat request.")
+    info("      Buka aplikasi target di HP sekarang. Kalau request sudah muncul, lanjut uji di Repeater/Intruder sesuai scope.")
+    info(f"SELESAI? Matikan proxy supaya internet HP normal: pilih menu [2], atau python adb_burp.py --short-leaf -a disconnect -s {serial}")
 
 
 def disconnect(adb: str, serial: str, port: int, short_leaf: bool):
@@ -297,20 +308,27 @@ def interactive(adb: str, serial: str):
             show_device(adb, serial)
 
         if c == "1":
-            print("\n-- Mode connect --")
-            print("  [1] ShortLeaf  (recommended)")
-            print("  [2] Normal")
-            print("  [3] LAN")
-            m = input("Pilih mode [1]: ").strip() or "1"
+            print(f"\n{ISS}-- Mode connect --{END}")
+            print("  [1] ShortLeaf  (recommended: WebView 159+ / Cronet / -213 fix)")
+            print("      Alur: HP -> adb reverse tcp:9090 -> short_leaf_proxy.py -> Burp :8080")
+            print("  [2] Normal     (adb reverse -> Burp 127.0.0.1:8080 langsung)")
+            print("  [3] LAN        (proxy ke IP PC, Burp bind All interfaces)")
+            m = input("Pilih mode [1=ShortLeaf / 2=Normal / 3=LAN, Enter=1]: ").strip() or "1"
             sl = m == "1"
             lan = m == "3"
-            p_raw = input("Port listener Burp di PC [8080]: ").strip()
+            p_raw = input("Port listener Burp di PC (biasanya 8080; Enter=8080): ").strip()
             try:
                 p = int(p_raw) if p_raw else 8080
             except ValueError:
                 warn("Port tidak valid, pakai 8080")
                 p = 8080
-            host_override = input("IP LAN PC (kosongkan = auto): ").strip() if lan else ""
+            host_override = input("IP LAN PC (kosongkan = auto-detect): ").strip() if lan else ""
+            if sl:
+                info(f"Akan: start forwarder 127.0.0.1:9090 -> Burp 127.0.0.1:{p}, lalu adb reverse tcp:9090 tcp:9090, lalu set http_proxy=127.0.0.1:9090")
+            elif lan:
+                info(f"Akan: set http_proxy ke IP LAN PC:{p} (Burp wajib bind All interfaces)")
+            else:
+                info(f"Akan: adb reverse tcp:{p} tcp:{p}, lalu set http_proxy=127.0.0.1:{p}")
             connect(adb, serial, p, sl, lan, host_override)
         elif c == "2":
             rev = get_reverse(adb, serial)
