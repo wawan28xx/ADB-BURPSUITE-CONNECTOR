@@ -3,325 +3,758 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ADB ↔ Burp Suite — Flow Kerja &amp; Cara Pakai</title>
+<meta name="color-scheme" content="dark">
+<title>ADB BURP MOBILE — Flow Kerja &amp; Cara Pakai</title>
 <style>
   :root{
-    --bg:#0d1117; --panel:#161b22; --panel2:#1c2330; --line:#30363d;
-    --txt:#e6edf3; --muted:#8b949e; --cyan:#39c5cf; --green:#3fb950;
-    --yellow:#d29922; --red:#f85149; --purple:#bc8cff; --blue:#58a6ff;
-    --mono:ui-monospace,SFMono-Regular,Consolas,"Cascadia Code",monospace;
-    --sans:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
+    --bg:#0b1020; --surface:#121a2b; --surface2:#182338; --surface3:#1e2b43;
+    --line:#273550; --line-soft:#1e2a40;
+    --txt:#e8eef8; --txt-soft:#c7d3e6; --muted:#8ea0bd;
+    --accent:#38bdf8; --accent2:#22d3ee; --green:#34d399;
+    --amber:#fbbf24; --red:#fb7185; --purple:#a78bfa;
+    --mono:ui-monospace,SFMono-Regular,"Cascadia Code",Consolas,monospace;
+    --sans:system-ui,-apple-system,"Segoe UI",Roboto,Inter,Arial,sans-serif;
+    --radius:14px; --shadow:0 10px 30px rgba(0,0,0,.22);
   }
   *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.65 var(--sans)}
-  a{color:var(--blue);text-decoration:none} a:hover{text-decoration:underline}
-  .wrap{max-width:1120px;margin:0 auto;padding:28px 20px 70px}
-  header{border-bottom:1px solid var(--line);padding-bottom:22px;margin-bottom:28px}
-  h1{margin:0 0 8px;font-size:28px;letter-spacing:-.4px}
-  h1 span{color:var(--cyan)}
-  .sub{color:var(--muted);margin:0 0 14px}
-  .badges{display:flex;flex-wrap:wrap;gap:8px}
-  .badge{font:12px var(--mono);padding:4px 10px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--muted)}
-  .badge.ok{color:var(--green);border-color:#2ea04355}
-  .badge.warn{color:var(--yellow);border-color:#d2992255}
-  h2{font-size:20px;margin:38px 0 14px;padding-bottom:8px;border-bottom:1px solid var(--line)}
-  h3{font-size:16px;margin:20px 0 10px;color:var(--cyan)}
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px 20px;margin:14px 0}
+  html{scroll-behavior:smooth;scroll-padding-top:86px}
+  body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.7 var(--sans);-webkit-font-smoothing:antialiased}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  button{font-family:inherit}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+  code{font:13px/1.5 var(--mono);background:var(--surface3);border:1px solid var(--line-soft);
+       padding:1px 6px;border-radius:6px;color:#bae6fd;white-space:nowrap}
+  pre{margin:0;overflow:auto;font:13px/1.75 var(--mono);tab-size:2}
+  pre code{background:none;border:0;padding:0;color:var(--txt-soft);white-space:pre}
+
+  /* ── Top bar ───────────────────────────────────────────── */
+  .topbar{position:sticky;top:0;z-index:50;background:rgba(11,16,32,.86);
+          backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+  .topbar-inner{max-width:1320px;margin:0 auto;padding:12px 24px;display:flex;align-items:center;gap:20px}
+  .brand{display:flex;align-items:center;gap:10px;color:var(--txt);font-weight:700;font-size:15px;letter-spacing:-.2px;white-space:nowrap}
+  .brand:hover{text-decoration:none}
+  .brand-mark{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;
+              background:linear-gradient(135deg,var(--accent),var(--accent2));color:#07111f;font-weight:900;font-size:15px}
+  .brand small{font:600 10px/1 var(--mono);letter-spacing:.12em;color:var(--muted);border:1px solid var(--line);
+               padding:4px 6px;border-radius:5px;margin-left:2px}
+  .topnav{display:flex;gap:4px;margin-left:auto;flex-wrap:wrap}
+  .topnav a{color:var(--muted);font-size:13px;padding:6px 10px;border-radius:8px;transition:.15s}
+  .topnav a:hover{color:var(--txt);background:var(--surface2);text-decoration:none}
+  .btn-outline{font-size:13px;font-weight:600;color:var(--txt);border:1px solid var(--line);
+               background:var(--surface);padding:6px 12px;border-radius:8px;white-space:nowrap}
+  .btn-outline:hover{border-color:var(--accent);color:var(--accent);text-decoration:none}
+
+  /* ── Layout: sidebar + content ─────────────────────────── */
+  .layout{max-width:1320px;margin:0 auto;padding:28px 24px 80px;display:grid;
+          grid-template-columns:230px minmax(0,1fr);gap:36px;align-items:start}
+  .sidebar{position:sticky;top:84px}
+  .side-label{font:700 11px/1 var(--mono);letter-spacing:.16em;color:var(--muted);margin:6px 0 12px 12px}
+  .toc{display:flex;flex-direction:column;gap:2px}
+  .toc a{display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:9px;
+         color:var(--muted);font-size:13.5px;transition:.15s;border:1px solid transparent}
+  .toc a:hover{color:var(--txt);background:var(--surface);text-decoration:none}
+  .toc a.active{color:var(--accent);background:rgba(56,189,248,.09);border-color:rgba(56,189,248,.22)}
+  .toc .n{font:600 11px var(--mono);opacity:.65;min-width:18px}
+  .side-box{margin-top:22px;padding:14px 15px;background:var(--surface);border:1px solid var(--line);border-radius:12px;font-size:12.5px;color:var(--muted)}
+  .side-box b{display:block;color:var(--txt);font-size:12.5px;margin-bottom:8px}
+  .side-box a{display:block;padding:3px 0}
+  .side-box .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);margin-right:7px;box-shadow:0 0 0 3px rgba(52,211,153,.15)}
+
+  /* ── Hero ──────────────────────────────────────────────── */
+  .hero{position:relative;overflow:hidden;border:1px solid var(--line);border-radius:18px;
+        padding:34px 34px 30px;margin-bottom:34px;
+        background:radial-gradient(900px 320px at 88% -20%,rgba(56,189,248,.16),transparent 65%),
+                   radial-gradient(500px 260px at 8% 120%,rgba(167,139,250,.10),transparent 70%),
+                   var(--surface);box-shadow:var(--shadow)}
+  .hero:before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.25;
+    background-image:linear-gradient(var(--line-soft) 1px,transparent 1px),linear-gradient(90deg,var(--line-soft) 1px,transparent 1px);
+    background-size:32px 32px;mask-image:linear-gradient(to bottom,#000,transparent 85%)}
+  .hero > *{position:relative}
+  .eyebrow{display:inline-flex;align-items:center;gap:8px;font:700 11px/1 var(--mono);letter-spacing:.12em;
+           text-transform:uppercase;color:var(--accent);background:rgba(56,189,248,.10);
+           border:1px solid rgba(56,189,248,.25);padding:7px 11px;border-radius:999px;margin-bottom:16px}
+  .hero h1{margin:0 0 12px;font-size:clamp(26px,3.6vw,38px);line-height:1.2;letter-spacing:-.8px}
+  .hero h1 em{font-style:normal;color:var(--accent)}
+  .hero p{margin:0;max-width:72ch;color:var(--txt-soft);font-size:15.5px}
+  .hero-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+  .btn{display:inline-flex;align-items:center;gap:8px;padding:9px 16px;border-radius:9px;font-size:13.5px;font-weight:650;transition:.15s}
+  .btn-primary{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#06121f;border:0}
+  .btn-primary:hover{filter:brightness(1.08);text-decoration:none}
+  .btn-soft{background:var(--surface2);color:var(--txt);border:1px solid var(--line)}
+  .btn-soft:hover{border-color:var(--accent);color:var(--accent);text-decoration:none}
+  .badges{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px;padding-top:18px;border-top:1px solid var(--line-soft)}
+  .badge{font:600 11.5px var(--mono);padding:5px 10px;border-radius:7px;background:var(--surface2);
+         border:1px solid var(--line);color:var(--muted)}
+  .badge.ok{color:var(--green);border-color:rgba(52,211,153,.3);background:rgba(52,211,153,.07)}
+  .badge.warn{color:var(--amber);border-color:rgba(251,191,36,.3);background:rgba(251,191,36,.07)}
+
+  /* ── Sections ──────────────────────────────────────────── */
+  .section{margin-bottom:42px;scroll-margin-top:86px}
+  .sec-head{display:flex;align-items:flex-start;gap:14px;margin-bottom:18px}
+  .sec-num{font:800 12px var(--mono);color:var(--accent);background:rgba(56,189,248,.1);
+           border:1px solid rgba(56,189,248,.25);border-radius:8px;padding:6px 9px;flex:none;margin-top:3px}
+  .sec-head h2{margin:0;font-size:21px;letter-spacing:-.3px;line-height:1.3}
+  .sec-head p{margin:4px 0 0;font-size:13.5px;color:var(--muted)}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:22px 24px;box-shadow:0 4px 16px rgba(0,0,0,.12)}
+  .card + .card{margin-top:14px}
   .muted{color:var(--muted)}
-  code{font:13px var(--mono);background:#222b38;padding:2px 6px;border-radius:5px;color:#a5d6ff}
-  pre{background:#0b0f15;border:1px solid var(--line);border-radius:8px;padding:13px 15px;overflow:auto;margin:10px 0;font:13px/1.6 var(--mono)}
-  pre code{background:none;padding:0;color:var(--txt)}
-  .cmdline{position:relative}
-  .copy{position:absolute;top:8px;right:8px;font:11px var(--mono);background:var(--panel2);color:var(--muted);border:1px solid var(--line);border-radius:5px;padding:3px 8px;cursor:pointer}
-  .copy:hover{color:var(--txt);border-color:var(--cyan)}
-  .tabs{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 0}
-  .tab{background:var(--panel2);border:1px solid var(--line);color:var(--muted);border-radius:7px 7px 0 0;padding:7px 14px;cursor:pointer;font:13px var(--sans)}
-  .tab.active{color:var(--bg);background:var(--cyan);border-color:var(--cyan);font-weight:600}
-  .tabpane{display:none;border:1px solid var(--line);border-radius:0 8px 8px 8px;background:var(--panel);padding:16px 18px;margin-top:-1px}
-  .tabpane.active{display:block}
-  .flow{display:flex;flex-wrap:wrap;align-items:stretch;gap:0;margin:16px 0}
-  .node{flex:1 1 155px;min-width:145px;background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:13px 12px;position:relative}
-  .node .ico{font-size:20px;display:block;margin-bottom:4px}
-  .node .t{font-weight:650;font-size:14px;display:block}
-  .node .d{font-size:12px;color:var(--muted);display:block;margin-top:4px}
-  .node.key{border-color:var(--cyan);box-shadow:0 0 0 1px #39c5cf33 inset}
-  .node.burp{border-color:var(--yellow)}
-  .arrow{flex:0 0 34px;display:flex;align-items:center;justify-content:center;color:var(--cyan);font-size:22px;font-weight:700}
-  .arrow small{position:absolute;font:10px var(--mono);color:var(--muted);margin-top:62px;white-space:nowrap}
-  .flownote{font-size:12px;color:var(--muted);margin-top:6px}
-  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin:14px 0}
-  .mcard{background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:14px 16px}
-  .mcard b{color:var(--cyan);font:14px var(--mono)}
-  .mcard p{margin:7px 0 0;font-size:13px;color:#c9d1d9}
-  .steps{counter-reset:s;list-style:none;padding:0;margin:14px 0}
-  .steps>li{position:relative;padding:12px 14px 12px 52px;border:1px solid var(--line);background:var(--panel);border-radius:9px;margin:10px 0}
-  .steps>li:before{counter-increment:s;content:counter(s);position:absolute;left:14px;top:12px;width:26px;height:26px;border-radius:50%;background:var(--cyan);color:var(--bg);font:700 13px var(--mono);display:flex;align-items:center;justify-content:center}
-  .steps b{display:block;margin-bottom:4px}
-  .warn{border-left:3px solid var(--yellow);padding:10px 14px;background:#d2992211;border-radius:0 8px 8px 0;margin:12px 0;font-size:14px}
-  .danger{border-left:3px solid var(--red);padding:10px 14px;background:#f8514911;border-radius:0 8px 8px 0;margin:12px 0;font-size:14px}
-  .ok{border-left:3px solid var(--green);padding:10px 14px;background:#3fb95011;border-radius:0 8px 8px 0;margin:12px 0;font-size:14px}
-  table{width:100%;border-collapse:collapse;margin:12px 0;font-size:13px}
-  th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
-  th{background:var(--panel2);color:var(--cyan);font-weight:600}
-  tr:nth-child(even) td{background:#121820}
-  .tree{font:13px/1.85 var(--mono);background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:16px 18px;overflow:auto}
-  .tree .q{color:var(--yellow)} .tree .y{color:var(--green)} .tree .n{color:var(--red)} .tree .f{color:var(--cyan)}
-  footer{margin-top:44px;padding-top:18px;border-top:1px solid var(--line);color:var(--muted);font-size:13px}
-  @media print{body{background:#fff;color:#111}.card,.node,.tabpane,.mcard,.steps>li{background:#fff;color:#111;border-color:#ccc}.muted,.node .d{color:#555}pre{background:#f4f4f4;color:#111}.copy,.tabs{display:none}.tabpane{display:block!important}}
+  .lead{margin:0 0 16px;font-size:14px;color:var(--txt-soft)}
+
+  /* ── Flow diagram ─────────────────────────────────────── */
+  .flow{display:flex;align-items:stretch;gap:10px;margin:4px 0 18px}
+  .node{flex:1 1 0;min-width:0;background:var(--surface2);border:1px solid var(--line);
+        border-radius:12px;padding:16px 15px;display:flex;flex-direction:column;gap:8px}
+  .node-top{display:flex;align-items:center;gap:10px}
+  .node-ico{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;flex:none;
+            background:var(--surface3);border:1px solid var(--line);font-size:17px}
+  .node-t{font-weight:700;font-size:14.5px;line-height:1.25}
+  .node-d{font-size:12.5px;color:var(--muted);line-height:1.55}
+  .node-d code{font-size:11.5px}
+  .node.accent{border-color:rgba(56,189,248,.45);background:linear-gradient(180deg,rgba(56,189,248,.08),var(--surface2))}
+  .node.accent .node-ico{background:rgba(56,189,248,.14);border-color:rgba(56,189,248,.3)}
+  .node.burp{border-color:rgba(251,191,36,.4);background:linear-gradient(180deg,rgba(251,191,36,.07),var(--surface2))}
+  .node.burp .node-ico{background:rgba(251,191,36,.14);border-color:rgba(251,191,36,.3)}
+  .node.key{border-color:rgba(167,139,250,.45);background:linear-gradient(180deg,rgba(167,139,250,.09),var(--surface2))}
+  .node.key .node-ico{background:rgba(167,139,250,.15);border-color:rgba(167,139,250,.3)}
+  .arrow{flex:none;display:grid;place-items:center;color:var(--accent);font-size:20px;font-weight:700;padding:0 2px}
+  .pill{display:inline-block;font:700 10px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;
+        padding:4px 7px;border-radius:5px;align-self:flex-start;margin-top:auto}
+  .pill.rec{color:var(--green);background:rgba(52,211,153,.12);border:1px solid rgba(52,211,153,.3)}
+  .pill.fb{color:var(--amber);background:rgba(251,191,36,.12);border:1px solid rgba(251,191,36,.3)}
+
+  /* ── Callouts ──────────────────────────────────────────── */
+  .callout{display:flex;gap:12px;padding:13px 15px;border-radius:10px;font-size:13.5px;line-height:1.6;
+           border:1px solid var(--line);background:var(--surface2);margin-top:14px}
+  .callout .ci{font-size:16px;line-height:1.3;flex:none}
+  .callout b{color:var(--txt)}
+  .callout.ok{border-color:rgba(52,211,153,.28);background:rgba(52,211,153,.07)}
+  .callout.warn{border-color:rgba(251,191,36,.28);background:rgba(251,191,36,.07)}
+  .callout.danger{border-color:rgba(251,113,133,.3);background:rgba(251,113,133,.07)}
+  .callout.info{border-color:rgba(56,189,248,.28);background:rgba(56,189,248,.07)}
+
+  /* ── Tables ────────────────────────────────────────────── */
+  .table-wrap{overflow:auto;border:1px solid var(--line);border-radius:11px;margin:14px 0 0}
+  table{width:100%;border-collapse:collapse;font-size:13.2px;min-width:580px}
+  th,td{padding:10px 14px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line-soft)}
+  th{background:var(--surface2);color:var(--txt);font-weight:700;font-size:12px;letter-spacing:.03em;white-space:nowrap}
+  tr:last-child td{border-bottom:0}
+  tbody tr:nth-child(even){background:rgba(255,255,255,.015)}
+  tbody tr:hover{background:rgba(56,189,248,.04)}
+  td code{font-size:12px}
+  .tag{display:inline-block;font:700 10.5px/1 var(--mono);padding:4px 7px;border-radius:5px;white-space:nowrap}
+  .tag.req{color:var(--green);background:rgba(52,211,153,.12);border:1px solid rgba(52,211,153,.28)}
+  .tag.opt{color:var(--muted);background:var(--surface3);border:1px solid var(--line)}
+  .tag.cond{color:var(--amber);background:rgba(251,191,36,.12);border:1px solid rgba(251,191,36,.28)}
+
+  /* ── Tabs (mode + code) ────────────────────────────────── */
+  .tabbar{display:flex;flex-wrap:wrap;gap:6px;padding:6px;background:var(--surface2);
+          border:1px solid var(--line);border-radius:12px;width:fit-content;max-width:100%;margin-bottom:16px}
+  .tab{border:0;background:transparent;color:var(--muted);padding:8px 15px;border-radius:8px;
+       font-size:13.5px;font-weight:600;cursor:pointer;transition:.15s;white-space:nowrap}
+  .tab:hover{color:var(--txt);background:rgba(255,255,255,.04)}
+  .tab.active{background:var(--accent);color:#06121f;box-shadow:0 2px 10px rgba(56,189,248,.25)}
+  .tab.active.warn-tab{background:var(--amber);color:#1b1204;box-shadow:0 2px 10px rgba(251,191,36,.2)}
+  .mode-panel{display:none}
+  .mode-panel.active{display:block}
+  .code-tabs{margin-bottom:0;border-radius:12px 12px 0 0;border-bottom:0}
+  .code-tabs .tab{padding:6px 12px;font-size:12.5px}
+  .code-panel{display:none;border:1px solid var(--line);border-top:0;border-radius:0 0 11px 11px;
+              background:#0a0f1c;overflow:hidden}
+  .code-panel.active{display:block}
+  .code-head{display:flex;align-items:center;justify-content:space-between;gap:10px;
+             padding:8px 14px;background:var(--surface2);border-bottom:1px solid var(--line-soft)}
+  .code-lang{font:700 11px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+  .copy{background:var(--surface3);color:var(--txt-soft);border:1px solid var(--line);
+        border-radius:6px;padding:4px 10px;font:600 11.5px var(--mono);cursor:pointer;transition:.15s}
+  .copy:hover{color:var(--accent);border-color:var(--accent)}
+  .copy.done{color:var(--green);border-color:rgba(52,211,153,.4)}
+  .code-panel pre{padding:14px 16px}
+  .code-panel + .code-tabs{margin-top:14px}
+
+  /* ── Steps timeline ────────────────────────────────────── */
+  .steps{list-style:none;margin:0;padding:0;position:relative}
+  .steps:before{content:"";position:absolute;left:18px;top:22px;bottom:22px;width:2px;background:var(--line)}
+  .steps li{position:relative;padding:0 0 16px 52px}
+  .steps li:last-child{padding-bottom:0}
+  .step-n{position:absolute;left:0;top:0;width:38px;height:38px;border-radius:11px;display:grid;place-items:center;
+          background:var(--surface2);border:1px solid var(--line);color:var(--accent);font:800 13px var(--mono);z-index:1}
+  .step-body{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:15px 18px}
+  .step-body b{display:block;font-size:14.5px;margin-bottom:6px}
+  .step-body p{margin:6px 0 0;font-size:13.5px;color:var(--txt-soft)}
+  .step-body .code-panel{margin-top:12px;border-radius:10px;border-top:1px solid var(--line)}
+  .step-body .code-head{border-radius:10px 10px 0 0}
+
+  /* ── Menu grid ─────────────────────────────────────────── */
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(245px,1fr));gap:12px}
+  .mcard{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px 17px;
+         display:flex;flex-direction:column;gap:8px;transition:.15s}
+  .mcard:hover{border-color:rgba(56,189,248,.4);transform:translateY(-2px)}
+  .mcard.primary{border-color:rgba(52,211,153,.35);background:linear-gradient(180deg,rgba(52,211,153,.07),var(--surface))}
+  .mcard-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .mkey{font:800 12px var(--mono);color:var(--accent);background:rgba(56,189,248,.1);
+        border:1px solid rgba(56,189,248,.25);padding:4px 8px;border-radius:6px}
+  .mcard p{margin:0;font-size:13px;color:var(--txt-soft);line-height:1.6}
+
+  /* ── Diagnosis decision cards ──────────────────────────── */
+  .diag-root{display:flex;align-items:center;gap:12px;padding:14px 17px;border-radius:11px;
+             background:var(--surface2);border:1px solid var(--line);font-weight:650;font-size:14px;margin-bottom:12px}
+  .diag-root .q{color:var(--amber);font:800 13px var(--mono)}
+  .diag-list{display:flex;flex-direction:column;gap:10px}
+  .diag{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 17px}
+  .diag.healthy{border-color:rgba(52,211,153,.3)}
+  .diag.issue{border-color:rgba(251,113,133,.28)}
+  .diag.branch{border-color:rgba(251,191,36,.28)}
+  .diag-title{display:flex;align-items:center;gap:9px;font-weight:700;font-size:13.8px;margin-bottom:8px;flex-wrap:wrap}
+  .status{width:9px;height:9px;border-radius:50%;flex:none}
+  .status.ok{background:var(--green);box-shadow:0 0 0 3px rgba(52,211,153,.15)}
+  .status.bad{background:var(--red);box-shadow:0 0 0 3px rgba(251,113,133,.15)}
+  .status.warn{background:var(--amber);box-shadow:0 0 0 3px rgba(251,191,36,.15)}
+  .diag-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .diag-cell{background:var(--surface2);border:1px solid var(--line-soft);border-radius:9px;padding:10px 12px;font-size:12.8px;color:var(--txt-soft)}
+  .diag-cell span{display:block;font:700 10.5px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:4px}
+  .diag-cell.fix span{color:var(--accent)}
+  .diag-cell.fix{background:rgba(56,189,248,.06);border-color:rgba(56,189,248,.2)}
+
+  .divider{height:1px;background:var(--line);margin:24px 0 0}
+  .subhead{margin:24px 0 0;font-size:16px;font-weight:700}
+
+  /* ── Footer ────────────────────────────────────────────── */
+  footer{margin-top:56px;padding-top:22px;border-top:1px solid var(--line);font-size:12.8px;color:var(--muted)}
+  footer b{color:var(--txt-soft)}
+
+  /* ── Responsive ────────────────────────────────────────── */
+  @media (max-width:1000px){
+    .layout{grid-template-columns:1fr;gap:0;padding:20px 18px 60px}
+    .sidebar{display:none}
+    .topnav{display:none}
+  }
+  @media (max-width:720px){
+    .topbar-inner{padding:10px 16px}
+    .hero{padding:24px 20px}
+    .card{padding:18px 16px}
+    .flow{flex-direction:column;align-items:stretch}
+    .arrow{transform:rotate(90deg);padding:2px 0}
+    .diag-grid{grid-template-columns:1fr}
+    .steps:before{left:17px}
+    .step-body{padding:13px 14px}
+  }
+
+  /* ── Print ─────────────────────────────────────────────── */
+  @media print{
+    body{background:#fff;color:#111}
+    .topbar,.sidebar,.copy,.tabbar,.hero-actions{display:none!important}
+    .layout{display:block;max-width:none;padding:0}
+    .hero,.card,.mcard,.step-body,.diag,.diag-cell{background:#fff;color:#111;border-color:#ccc;box-shadow:none}
+    .mode-panel,.code-panel{display:block!important;border:1px solid #ccc;border-radius:6px;margin-bottom:12px}
+    pre{background:#f4f4f4;color:#111}
+    code{background:#eee;color:#111;border:0}
+    .muted,.node-d,.diag-cell{color:#444}
+  }
 </style>
 </head>
 <body>
-<div class="wrap">
 
-<header>
-  <h1>ADB <span>↔</span> Burp Suite — Flow Kerja &amp; Cara Pakai</h1>
-  <p class="sub">Hubungkan Android via USB/ADB ke Burp sekali jalan: menu interaktif atau CLI, plus short-leaf TLS forwarder biar WebView 159+ / Cronet nggak error <code>-213</code>.</p>
-  <div class="badges">
-    <span class="badge ok">Windows / Linux / macOS</span>
-    <span class="badge">4 versi: .ps1 · .bat · .py · .sh</span>
-    <span class="badge warn">Hanya perangkat &amp; akun sendiri / izin tertulis</span>
-    <span class="badge">Dokumen: <a href="README.md">README.md</a> · <a href="ADB_BURP_README.md">ADB_BURP_README.md</a></span>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="#top"><span class="brand-mark">↔</span> ADB BURP <small>MOBILE</small></a>
+    <nav class="topnav" aria-label="Navigasi cepat">
+      <a href="#alur">Alur</a>
+      <a href="#dependensi">Dependensi</a>
+      <a href="#mode">3 Mode</a>
+      <a href="#mulai">Mulai</a>
+      <a href="#diagnosa">Diagnosa</a>
+    </nav>
+    <a class="btn-outline" href="README.md">README ↗</a>
   </div>
 </header>
 
-<h2>1. Alur kerja utama (mode Normal — direkomendasikan)</h2>
-<div class="card">
-  <div class="flow">
-    <div class="node">
-      <span class="ico">📱</span><span class="t">Android App</span>
-      <span class="d"><code>http_proxy = 127.0.0.1:8080</code><br>CA Burp terpasang</span>
+<div class="layout" id="top">
+  <aside class="sidebar">
+    <p class="side-label">DAFTAR ISI</p>
+    <nav class="toc" aria-label="Daftar isi">
+      <a href="#alur" class="active"><span class="n">01</span> Alur kerja utama</a>
+      <a href="#dependensi"><span class="n">02</span> Dependensi dari nol</a>
+      <a href="#mode"><span class="n">03</span> Pilih mode koneksi</a>
+      <a href="#mulai"><span class="n">04</span> Cara pakai 6 langkah</a>
+      <a href="#menu"><span class="n">05</span> Menu interaktif</a>
+      <a href="#diagnosa"><span class="n">06</span> Diagnosa &amp; fix</a>
+      <a href="#flag"><span class="n">07</span> Peta flag</a>
+    </nav>
+    <div class="side-box">
+      <b><span class="dot"></span>Default: Normal (:8080)</b>
+      ShortLeaf (:9090) hanya fallback kalau kena <code>-213</code>.
+      <hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
+      <a href="README.md">📘 README.md — mulai dari nol</a>
+      <a href="ADB_BURP_README.md">📗 ADB_BURP_README.md — teknis</a>
     </div>
-    <div class="arrow">➜</div>
-    <div class="node">
-      <span class="ico">🔌</span><span class="t">adb reverse (USB)</span>
-      <span class="d"><code>tcp:8080 → tcp:8080</code><br>HP → PC, tanpa Wi-Fi/IP</span>
-    </div>
-    <div class="arrow">➜</div>
-    <div class="node burp">
-      <span class="ico">🟠</span><span class="t">Burp Suite</span>
-      <span class="d"><code>127.0.0.1:8080</code><br>HTTP history / Intercept / Repeater</span>
-    </div>
-    <div class="arrow">➜</div>
-    <div class="node">
-      <span class="ico">🌐</span><span class="t">Internet</span>
-      <span class="d">target API / WebView</span>
-    </div>
-  </div>
-  <div class="ok"><b>Kenapa Normal default?</b> Satu lapis TLS langsung ke Burp, HTTP/2 &amp; Play Services stabil, tidak ada forwarder tambahan yang bisa menggagalkan CONNECT/TLS hingga Android menandai Wi-Fi <i>"No internet"</i>. Pakai <b>ShortLeaf hanya sebagai fallback</b> kalau muncul <code>net::ERR_CERT_VALIDITY_TOO_LONG (-213)</code>.</div>
-</div>
+  </aside>
 
-<h2>2. Dependensi dari nol (checklist)</h2>
-<div class="card">
-  <p class="muted">Sebelum jalankan connector, siapkan ini. <b>Mode Normal tidak butuh Python</b> — Python + <code>cryptography</code> hanya untuk ShortLeaf / Short CA.</p>
-  <table>
-  <tr><th>Dependensi</th><th>Wajib?</th><th>Cara pasang &amp; cek</th></tr>
-  <tr><td><b>HP Android + kabel USB data</b></td><td>✅</td><td>Kabel pengisi daya murah sering tanpa kabel data. Aktifkan <i>Settings → About phone → Build number ×7</i> → <i>Developer options → USB debugging</i> → Allow saat popup muncul.</td></tr>
-  <tr><td><b>ADB (Android Platform Tools)</b></td><td>✅</td><td>Windows: download <code>platform-tools-latest-windows.zip</code> dari <a href="https://developer.android.com/studio/releases/platform-tools">developer.android.com</a>, extract ke <code>C:\platform-tools</code>, tambah ke PATH. macOS: <code>brew install android-platform-tools</code>. Linux: <code>sudo apt install adb</code>. Cek: <code>adb version</code> &amp; <code>adb devices</code> → <code>device</code>.</td></tr>
-  <tr><td><b>Driver ADB (Windows, kalau perlu)</b></td><td>kalau tidak terdeteksi</td><td>Google USB Driver / Universal ADB Driver; cek <i>Device Manager → Android ADB Interface</i>. <code>unauthorized</code> = Allow popup; <code>offline</code> = cabut-colok + <code>adb kill-server; adb start-server</code>.</td></tr>
-  <tr><td><b>Burp Suite</b> (Community / Pro)</td><td>✅</td><td><a href="https://portswigger.net/burp/communitydownload">portswigger.net/burp</a> → jalankan → <i>Proxy → Proxy settings</i> pastikan <code>127.0.0.1:8080</code> <b>Running</b>, <i>Intercept is off</i>. Tidak ada bypass lisensi.</td></tr>
-  <tr><td><b>CA Burp di HP</b></td><td>untuk HTTPS</td><td>Buka <code>http://burp</code> di browser HP → download CA → rename <code>.der</code> → <code>.crt</code> → install sebagai <i>CA certificate</i>. Android 7+ yang ketat butuh root + Magisk <code>trustusercerts</code>.</td></tr>
-  <tr><td><b>Python 3.8+ &amp; <code>cryptography</code></b></td><td>hanya ShortLeaf / Short CA / <code>.py</code></td><td><code>python -m pip install cryptography</code>; cek <code>python -c "import cryptography"</code>. Centang <i>Add Python to PATH</i> saat install di Windows.</td></tr>
-  <tr><td><b>PowerShell 5.1 / Bash</b></td><td>✅ (built-in)</td><td>Sudah ada di Windows 10/11 &amp; Linux/macOS (Windows juga bisa pakai Git Bash). Tidak perlu install tambahan.</td></tr>
-  </table>
-  <div class="warn"><b>Glosarium cepat:</b> <b>ADB</b> = remote control HP lewat USB; <b><code>adb reverse</code></b> = terowongan HP <code>127.0.0.1:&lt;port&gt;</code> → PC <code>127.0.0.1:&lt;port&gt;</code>; <b><code>http_proxy</code></b> = alamat proxy di Android (<code>:0</code> = mati); <b>CA</b> = sertifikat supaya HP percaya Burp membuka HTTPS; <b>leaf cert</b> = sertifikat sementara per-domain (Normal = 365 hari → kena <code>-213</code>; ShortLeaf = ≤60 hari).</div>
-  <p class="muted">Checklist cepat: <code>adb devices</code> → <code>device</code>, Burp <code>127.0.0.1:8080</code> Running, lalu <code>.\adb_burp.ps1</code>. Detail lengkap ada di <a href="README.md#dependensi-dari-nol-instalasi-lengkap">README.md</a>.</p>
-</div>
+  <main>
+    <section class="hero">
+      <span class="eyebrow">● Panduan visual · 1 file · tanpa instalasi tambahan</span>
+      <h1>Hubungkan <em>Android</em> ke <em>Burp Suite</em> lewat kabel USB</h1>
+      <p>Colok HP, jalankan connector, pilih <code>[1] Connect → [1] Normal</code>. Semua request
+      HTTP/HTTPS langsung muncul di <b>Burp → Proxy → HTTP history</b>. Selesai? Pilih
+      <code>[2] Disconnect</code> supaya internet HP balik normal.</p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="#mulai">Mulai dari nol →</a>
+        <a class="btn btn-soft" href="#mode">Lihat 3 mode koneksi</a>
+      </div>
+      <div class="badges">
+        <span class="badge ok">Windows · Linux · macOS</span>
+        <span class="badge">4 versi: .ps1 · .bat · .py · .sh</span>
+        <span class="badge">Default = Normal</span>
+        <span class="badge warn">Hanya perangkat &amp; akun sendiri / izin tertulis</span>
+      </div>
+    </section>
 
-<h2>3. Pilih mode koneksi</h2>
-<div class="tabs" id="modeTabs">
-  <button class="tab active" data-mode="normal">Normal (recommended)</button>
-  <button class="tab" data-mode="short">ShortLeaf (fallback -213)</button>
-  <button class="tab" data-mode="lan">LAN (tanpa kabel)</button>
-</div>
+    <!-- 01 ALUR -->
+    <section class="section" id="alur">
+      <div class="sec-head"><span class="sec-num">01</span><div>
+        <h2>Alur kerja utama</h2>
+        <p>Mode <b>Normal</b> — direkomendasikan, paling stabil</p>
+      </div></div>
+      <div class="card">
+        <div class="flow">
+          <div class="node accent">
+            <div class="node-top"><span class="node-ico">📱</span><span class="node-t">Android App</span></div>
+            <div class="node-d"><code>http_proxy = 127.0.0.1:8080</code><br>CA Burp terpasang</div>
+            <span class="pill rec">DEFAULT</span>
+          </div>
+          <div class="arrow" aria-hidden="true">→</div>
+          <div class="node">
+            <div class="node-top"><span class="node-ico">🔌</span><span class="node-t">adb reverse</span></div>
+            <div class="node-d"><code>tcp:8080 → tcp:8080</code><br>terowongan USB, tanpa IP Wi-Fi</div>
+          </div>
+          <div class="arrow" aria-hidden="true">→</div>
+          <div class="node burp">
+            <div class="node-top"><span class="node-ico">🟠</span><span class="node-t">Burp Suite</span></div>
+            <div class="node-d"><code>127.0.0.1:8080</code><br>HTTP history · Intercept · Repeater</div>
+          </div>
+          <div class="arrow" aria-hidden="true">→</div>
+          <div class="node">
+            <div class="node-top"><span class="node-ico">🌐</span><span class="node-t">Internet</span></div>
+            <div class="node-d">Target API / WebView</div>
+          </div>
+        </div>
+        <div class="callout ok"><span class="ci">✅</span><div>
+          <b>Kenapa Normal default?</b> Satu lapis TLS langsung ke Burp, HTTP/2 &amp; Play Services stabil,
+          tanpa forwarder tambahan yang bisa menggagalkan CONNECT/TLS sampai Android menandai Wi-Fi
+          <i>"No internet"</i>. Pakai <b>ShortLeaf hanya sebagai fallback</b> saat muncul
+          <code>net::ERR_CERT_VALIDITY_TOO_LONG (-213)</code>.
+        </div></div>
+      </div>
+    </section>
 
-<div class="tabpane" data-mode="short" data-group="cmd-short">
-  <h3>Alur ShortLeaf</h3>
-  <div class="flow">
-    <div class="node"><span class="ico">📱</span><span class="t">App</span><span class="d"><code>127.0.0.1:9090</code></span></div>
-    <div class="arrow">➜</div>
-    <div class="node"><span class="ico">🔌</span><span class="t">adb reverse</span><span class="d"><code>tcp:9090</code></span></div>
-    <div class="arrow">➜</div>
-    <div class="node key"><span class="ico">🔐</span><span class="t">Forwarder :9090</span><span class="d">leaf ≤ 60d</span></div>
-    <div class="arrow">➜</div>
-    <div class="node burp"><span class="ico">🟠</span><span class="t">Burp :8080</span><span class="d">upstream</span></div>
-  </div>
-  <p class="muted">Restart forwarder lama di <code>:9090</code>, lalu start <code>short_leaf_proxy.py</code>, matiin captive portal, bikin reverse, set <code>http_proxy</code>. <b>Fallback saja</b> kalau Normal kena error <code>-213</code> (WebView 159+ / Cronet); CA 90 hari wajib terpasang.</p>
-  <div class="tabs" data-group="cmd-short">
-    <button class="tab active" data-cmd="ps">PowerShell</button>
-    <button class="tab" data-cmd="bat">CMD</button>
-    <button class="tab" data-cmd="py">Python</button>
-    <button class="tab" data-cmd="sh">Bash</button>
-  </div>
-  <div class="tabpane active" data-cmd="ps"><pre class="cmdline"><button class="copy">copy</button><code>.\adb_burp.ps1 -ShortLeaf -Action connect -Serial &lt;SERIAL&gt;
+    <!-- 02 DEPENDENSI -->
+    <section class="section" id="dependensi">
+      <div class="sec-head"><span class="sec-num">02</span><div>
+        <h2>Dependensi dari nol</h2>
+        <p>Checklist lengkap biar <code>adb devices</code> &amp; Burp siap sebelum connect</p>
+      </div></div>
+      <div class="card">
+        <p class="lead"><b>Mode Normal + <code>.ps1</code> / <code>.bat</code> tidak butuh Python.</b>
+        Python + <code>cryptography</code> hanya diperlukan untuk ShortLeaf, Short CA, atau versi <code>.py</code>.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Dependensi</th><th>Status</th><th>Cara pasang &amp; cek</th></tr></thead>
+            <tbody>
+              <tr><td><b>HP Android + kabel USB data</b></td>
+                <td><span class="tag req">WAJIB</span></td>
+                <td>Kabel charge murah kadang tanpa kabel data. Aktifkan <i>Settings → About phone → Build number ×7</i> → <i>Developer options → USB debugging</i> → <b>Allow</b> saat popup muncul.</td></tr>
+              <tr><td><b>ADB</b> (Android Platform Tools)</td>
+                <td><span class="tag req">WAJIB</span></td>
+                <td>Windows: <a href="https://developer.android.com/studio/releases/platform-tools">download platform-tools</a>, extract ke <code>C:\platform-tools</code>, tambah ke PATH. macOS: <code>brew install android-platform-tools</code>. Linux: <code>sudo apt install adb</code>. Cek: <code>adb devices</code> → <code>device</code>.</td></tr>
+              <tr><td><b>Driver ADB</b> (Windows)</td>
+                <td><span class="tag cond">BILA PERLU</span></td>
+                <td>Google USB Driver / Universal ADB Driver. <code>unauthorized</code> = Allow popup; <code>offline</code> = cabut-colok + <code>adb kill-server; adb start-server</code>.</td></tr>
+              <tr><td><b>Burp Suite</b> (Community / Pro)</td>
+                <td><span class="tag req">WAJIB</span></td>
+                <td><a href="https://portswigger.net/burp/communitydownload">portswigger.net/burp</a> → <i>Proxy → Proxy settings</i>: <code>127.0.0.1:8080</code> <b>Running</b>, <i>Intercept is off</i>. Tidak ada bypass lisensi.</td></tr>
+              <tr><td><b>CA Burp di HP</b></td>
+                <td><span class="tag cond">UNTUK HTTPS</span></td>
+                <td>Buka <code>http://burp</code> di browser HP → download CA → rename <code>.der</code> → <code>.crt</code> → install sebagai <i>CA certificate</i>. Android 7+ ketat butuh root + Magisk <code>trustusercerts</code>.</td></tr>
+              <tr><td><b>Python 3.8+ &amp; <code>cryptography</code></b></td>
+                <td><span class="tag cond">SHORTLEAF / .PY</span></td>
+                <td><code>python -m pip install cryptography</code>; cek <code>python -c "import cryptography"</code>. Centang <i>Add Python to PATH</i> saat install di Windows.</td></tr>
+              <tr><td><b>PowerShell 5.1 / Bash</b></td>
+                <td><span class="tag req">BUILT-IN</span></td>
+                <td>Sudah ada di Windows 10/11 &amp; Linux/macOS (Windows juga bisa pakai Git Bash). Tidak perlu install tambahan.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="callout info"><span class="ci">💡</span><div>
+          <b>Glosarium cepat:</b> <b>ADB</b> = remote control HP lewat USB ·
+          <b><code>adb reverse</code></b> = terowongan HP <code>127.0.0.1:&lt;port&gt;</code> → PC <code>127.0.0.1:&lt;port&gt;</code> ·
+          <b><code>http_proxy</code></b> = alamat proxy Android (<code>:0</code> = mati) ·
+          <b>CA</b> = kartu identitas supaya HP percaya Burp membuka HTTPS ·
+          <b>leaf cert</b> = sertifikat sementara per-domain (Normal 365 hari → kena <code>-213</code>; ShortLeaf ≤ 60 hari).
+        </div></div>
+        <p class="muted" style="font-size:13px;margin:14px 0 0">Checklist cepat: <code>adb devices</code> → <code>device</code>, Burp <code>127.0.0.1:8080</code> Running, lalu <code>.\adb_burp.ps1</code>. Detail lengkap: <a href="README.md#dependensi-dari-nol-instalasi-lengkap">README.md</a>.</p>
+      </div>
+    </section>
+
+    <!-- 03 MODE -->
+    <section class="section" id="mode">
+      <div class="sec-head"><span class="sec-num">03</span><div>
+        <h2>Pilih mode koneksi</h2>
+        <p>Ganti mode &amp; bahasa perintah — semua tombol langsung bisa diklik</p>
+      </div></div>
+
+      <div class="tabbar" data-tabs="mode" role="tablist" aria-label="Mode koneksi">
+        <button class="tab active" role="tab" aria-selected="true" data-tab="normal">Normal <span style="opacity:.7">· recommended</span></button>
+        <button class="tab warn-tab" role="tab" aria-selected="false" data-tab="short">ShortLeaf <span style="opacity:.7">· fallback -213</span></button>
+        <button class="tab" role="tab" aria-selected="false" data-tab="lan">LAN <span style="opacity:.7">· tanpa kabel</span></button>
+      </div>
+
+      <!-- Normal -->
+      <div class="mode-panel active" data-panel="normal">
+        <div class="card">
+          <div class="flow">
+            <div class="node accent">
+              <div class="node-top"><span class="node-ico">📱</span><span class="node-t">App</span></div>
+              <div class="node-d"><code>127.0.0.1:8080</code></div>
+              <span class="pill rec">DEFAULT</span>
+            </div>
+            <div class="arrow" aria-hidden="true">→</div>
+            <div class="node">
+              <div class="node-top"><span class="node-ico">🔌</span><span class="node-t">adb reverse</span></div>
+              <div class="node-d"><code>tcp:8080 → tcp:8080</code></div>
+            </div>
+            <div class="arrow" aria-hidden="true">→</div>
+            <div class="node burp">
+              <div class="node-top"><span class="node-ico">🟠</span><span class="node-t">Burp :8080</span></div>
+              <div class="node-d">langsung, 1 lapis TLS</div>
+            </div>
+          </div>
+          <p class="lead" style="margin-bottom:14px"><b>Recommended / default.</b> Tanpa forwarder TLS, langsung ke Burp.
+          Ganti port kalau Burp listener bukan <code>8080</code>.</p>
+          <div class="tabbar code-tabs" data-tabs="cmd" role="tablist" aria-label="Bahasa perintah Normal">
+            <button class="tab active" role="tab" aria-selected="true" data-tab="ps">PowerShell</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="bat">CMD</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="py">Python</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="sh">Bash</button>
+          </div>
+          <div class="code-panel active" data-cmd="ps"><div class="code-head"><span class="code-lang">PowerShell</span><button class="copy">Copy</button></div><pre><code>.\adb_burp.ps1 -Action connect -Port 8080 -Serial &lt;SERIAL&gt;
+.\adb_burp.ps1 -Action disconnect -Serial &lt;SERIAL&gt;</code></pre></div>
+          <div class="code-panel" data-cmd="bat"><div class="code-head"><span class="code-lang">CMD</span><button class="copy">Copy</button></div><pre><code>adb_burp.bat -Action connect -Port 8080
+adb_burp.bat -Action disconnect</code></pre></div>
+          <div class="code-panel" data-cmd="py"><div class="code-head"><span class="code-lang">Python</span><button class="copy">Copy</button></div><pre><code>python adb_burp.py -a connect -p 8080 -s &lt;SERIAL&gt;
+python adb_burp.py -a disconnect -s &lt;SERIAL&gt;</code></pre></div>
+          <div class="code-panel" data-cmd="sh"><div class="code-head"><span class="code-lang">Bash</span><button class="copy">Copy</button></div><pre><code>./adb_burp.sh -a connect -p 8080 -s &lt;SERIAL&gt;
+./adb_burp.sh -a disconnect -s &lt;SERIAL&gt;</code></pre></div>
+        </div>
+      </div>
+
+      <!-- ShortLeaf -->
+      <div class="mode-panel" data-panel="short">
+        <div class="card">
+          <div class="flow">
+            <div class="node">
+              <div class="node-top"><span class="node-ico">📱</span><span class="node-t">App</span></div>
+              <div class="node-d"><code>127.0.0.1:9090</code></div>
+              <span class="pill fb">FALLBACK</span>
+            </div>
+            <div class="arrow" aria-hidden="true">→</div>
+            <div class="node">
+              <div class="node-top"><span class="node-ico">🔌</span><span class="node-t">adb reverse</span></div>
+              <div class="node-d"><code>tcp:9090</code></div>
+            </div>
+            <div class="arrow" aria-hidden="true">→</div>
+            <div class="node key">
+              <div class="node-top"><span class="node-ico">🔐</span><span class="node-t">Forwarder :9090</span></div>
+              <div class="node-d"><code>short_leaf_proxy.py</code><br>leaf ≤ 60 hari</div>
+            </div>
+            <div class="arrow" aria-hidden="true">→</div>
+            <div class="node burp">
+              <div class="node-top"><span class="node-ico">🟠</span><span class="node-t">Burp :8080</span></div>
+              <div class="node-d">upstream</div>
+            </div>
+          </div>
+          <div class="callout warn"><span class="ci">⚠️</span><div>
+            <b>Fallback saja</b> kalau Normal kena <code>-213</code> (WebView 159+ / Cronet) dan CA 90 hari sudah terpasang.
+            Forwarder lama di <code>:9090</code> otomatis di-restart, captive portal dimatikan. Butuh Python + <code>cryptography</code>.
+          </div></div>
+          <div class="tabbar code-tabs" data-tabs="cmd" role="tablist" aria-label="Bahasa perintah ShortLeaf" style="margin-top:16px">
+            <button class="tab active" role="tab" aria-selected="true" data-tab="ps">PowerShell</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="bat">CMD</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="py">Python</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="sh">Bash</button>
+          </div>
+          <div class="code-panel active" data-cmd="ps"><div class="code-head"><span class="code-lang">PowerShell</span><button class="copy">Copy</button></div><pre><code>.\adb_burp.ps1 -ShortLeaf -Action connect -Serial &lt;SERIAL&gt;
 # selesai (disconnect hapus 8080 + 9090, tanpa flag):
 .\adb_burp.ps1 -Action disconnect -Serial &lt;SERIAL&gt;</code></pre></div>
-  <div class="tabpane" data-cmd="bat"><pre class="cmdline"><button class="copy">copy</button><code>adb_burp.bat -ShortLeaf -Action connect
+          <div class="code-panel" data-cmd="bat"><div class="code-head"><span class="code-lang">CMD</span><button class="copy">Copy</button></div><pre><code>adb_burp.bat -ShortLeaf -Action connect
 adb_burp.bat -Action disconnect</code></pre></div>
-  <div class="tabpane" data-cmd="py"><pre class="cmdline"><button class="copy">copy</button><code>python adb_burp.py --short-leaf -a connect -s &lt;SERIAL&gt;
+          <div class="code-panel" data-cmd="py"><div class="code-head"><span class="code-lang">Python</span><button class="copy">Copy</button></div><pre><code>python adb_burp.py --short-leaf -a connect -s &lt;SERIAL&gt;
 python adb_burp.py -a disconnect -s &lt;SERIAL&gt;</code></pre></div>
-  <div class="tabpane" data-cmd="sh"><pre class="cmdline"><button class="copy">copy</button><code>./adb_burp.sh --short-leaf -a connect -s &lt;SERIAL&gt;
+          <div class="code-panel" data-cmd="sh"><div class="code-head"><span class="code-lang">Bash</span><button class="copy">Copy</button></div><pre><code>./adb_burp.sh --short-leaf -a connect -s &lt;SERIAL&gt;
 ./adb_burp.sh -a disconnect -s &lt;SERIAL&gt;</code></pre></div>
+        </div>
+      </div>
+
+      <!-- LAN -->
+      <div class="mode-panel" data-panel="lan">
+        <div class="card">
+          <div class="flow">
+            <div class="node">
+              <div class="node-top"><span class="node-ico">📱</span><span class="node-t">App (Wi-Fi)</span></div>
+              <div class="node-d"><code>192.168.1.10:8080</code></div>
+            </div>
+            <div class="arrow" aria-hidden="true">→</div>
+            <div class="node">
+              <div class="node-top"><span class="node-ico">📶</span><span class="node-t">LAN / Wi-Fi</span></div>
+              <div class="node-d">tanpa kabel USB</div>
+            </div>
+            <div class="arrow" aria-hidden="true">→</div>
+            <div class="node burp">
+              <div class="node-top"><span class="node-ico">🟠</span><span class="node-t">Burp *:8080</span></div>
+              <div class="node-d">wajib All interfaces</div>
+            </div>
+          </div>
+          <div class="callout warn"><span class="ci">⚠️</span><div>
+            <b>Wajib:</b> di Burp → <i>Proxy settings</i>, listener di-bind ke <b>All interfaces</b>
+            (<code>*:8080</code>), bukan <code>127.0.0.1:8080</code>. HP &amp; PC harus satu jaringan.
+          </div></div>
+          <div class="tabbar code-tabs" data-tabs="cmd" role="tablist" aria-label="Bahasa perintah LAN" style="margin-top:16px">
+            <button class="tab active" role="tab" aria-selected="true" data-tab="ps">PowerShell</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="bat">CMD</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="py">Python</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="sh">Bash</button>
+          </div>
+          <div class="code-panel active" data-cmd="ps"><div class="code-head"><span class="code-lang">PowerShell</span><button class="copy">Copy</button></div><pre><code>.\adb_burp.ps1 -Lan -LanHost 192.168.1.10 -Port 8080 -Serial &lt;SERIAL&gt;</code></pre></div>
+          <div class="code-panel" data-cmd="bat"><div class="code-head"><span class="code-lang">CMD</span><button class="copy">Copy</button></div><pre><code>adb_burp.bat -Lan -LanHost 192.168.1.10 -Port 8080</code></pre></div>
+          <div class="code-panel" data-cmd="py"><div class="code-head"><span class="code-lang">Python</span><button class="copy">Copy</button></div><pre><code>python adb_burp.py --lan --lan-host 192.168.1.10 -p 8080 -s &lt;SERIAL&gt;</code></pre></div>
+          <div class="code-panel" data-cmd="sh"><div class="code-head"><span class="code-lang">Bash</span><button class="copy">Copy</button></div><pre><code>./adb_burp.sh --lan --lan-host 192.168.1.10 -p 8080 -s &lt;SERIAL&gt;</code></pre></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 04 LANGKAH -->
+    <section class="section" id="mulai">
+      <div class="sec-head"><span class="sec-num">04</span><div>
+        <h2>Cara pakai dari nol</h2>
+        <p>Enam langkah, semuanya ada default — cukup tekan Enter</p>
+      </div></div>
+      <ol class="steps">
+        <li><span class="step-n">1</span><div class="step-body"><b>Siapkan environment</b>
+          <p>USB debugging aktif, <code>adb devices</code> muncul <code>device</code>, Burp jalan di <code>127.0.0.1:8080</code> dengan Intercept OFF. Python + <code>cryptography</code> cuma perlu kalau nanti pakai ShortLeaf.</p>
+        </div></li>
+        <li><span class="step-n">2</span><div class="step-body"><b>Pasang CA Burp di HP (sekali saja)</b>
+          <p>Buka <code>http://burp</code> di browser HP → unduh CA → rename <code>.der</code> → <code>.crt</code> → buka &amp; install sebagai <b>CA certificate</b> (butuh PIN). Atau lewat menu <code>[5]</code>.</p>
+        </div></li>
+        <li><span class="step-n">3</span><div class="step-body"><b>Buka menu interaktif</b>
+          <p>Jalankan versi sesuai OS, tanpa argumen. Kalau &gt;1 HP nyambung, pilih nomor/serial dulu.</p>
+          <div class="code-panel"><div class="code-head"><span class="code-lang">Pilih satu</span><button class="copy">Copy</button></div><pre><code>.\adb_burp.ps1        # PowerShell (Windows)
+adb_burp.bat          # CMD (Windows)
+python adb_burp.py    # Python (semua OS)
+./adb_burp.sh         # Linux / macOS / Git Bash</code></pre></div>
+        </div></li>
+        <li><span class="step-n">4</span><div class="step-body"><b>Pilih <code>[1] Connect → [1] Normal → Enter</code></b>
+          <p>Atau pakai CLI di <a href="#mode">bagian 03</a>. Tunggu muncul <code>[+] Proxy aktif: 127.0.0.1:8080</code>.
+          Baru pilih <code>[2] ShortLeaf</code> kalau WebView kena <code>-213</code>.</p>
+          <div class="callout info" style="margin-top:12px"><span class="ci">🔐</span><div><b>Setup Short CA (opsional, untuk <code>-213</code>):</b>
+            <code>python gen_burp_short_ca.py --days 90 --install --serial &lt;SERIAL&gt;</code> → import <code>ca.der</code> + <code>server.key.pkcs8.der</code> ke Burp → restart Burp → reboot HP.</div></div>
+        </div></li>
+        <li><span class="step-n">5</span><div class="step-body"><b>Cek Burp → <i>Proxy → HTTP history</i></b>
+          <p>Buka aplikasi di HP; request harus muncul. Pastikan <i>Intercept is off</i>, lalu pakai <b>Repeater / Intruder</b> sesuai scope.</p>
+        </div></li>
+        <li><span class="step-n">6</span><div class="step-body"><b>Selesai? Pilih <code>[2] Disconnect</code></b>
+          <p>Set <code>http_proxy = :0</code> &amp; hapus <code>adb reverse</code> <code>8080</code> + <code>9090</code>, internet HP balik normal. (<code>short_leaf_proxy.py</code> tetap menganggur di PC, tidak mengganggu HP.)</p>
+        </div></li>
+      </ol>
+    </section>
+
+    <!-- 05 MENU -->
+    <section class="section" id="menu">
+      <div class="sec-head"><span class="sec-num">05</span><div>
+        <h2>Menu interaktif</h2>
+        <p>Ringkasan tiap fitur — semua prompt punya default, cukup Enter</p>
+      </div></div>
+      <div class="grid">
+        <div class="mcard primary"><div class="mcard-head"><span class="mkey">[1]</span><span class="pill rec">DEFAULT</span></div>
+          <b>Connect</b><p>3 mode: <b>[1] Normal (recommended)</b>, [2] ShortLeaf (fallback <code>-213</code>, leaf ≤ 60d), [3] LAN. Auto-detect device.</p></div>
+        <div class="mcard"><div class="mcard-head"><span class="mkey">[2]</span></div>
+          <b>Disconnect</b><p>Set <code>http_proxy :0</code> + hapus <code>adb reverse</code> <code>8080</code> &amp; <code>9090</code> yang aktif. Tanpa prompt port.</p></div>
+        <div class="mcard"><div class="mcard-head"><span class="mkey">[3]</span></div>
+          <b>Status</b><p>Cetak <code>http_proxy</code>, daftar <code>adb reverse</code>, dan serial device aktif.</p></div>
+        <div class="mcard"><div class="mcard-head"><span class="mkey">[4]</span></div>
+          <b>Diagnosa cepat</b><p>Cek proxy, reverse, listener <code>:8080</code>/<code>:9090</code>, CA sistem, IP <code>wlan0</code> + kesimpulan &amp; perintah fix.</p></div>
+        <div class="mcard"><div class="mcard-head"><span class="mkey">[5]</span></div>
+          <b>Install CA cert</b><p>Push <code>.crt/.cer</code> ke <code>/sdcard/burp-cert.crt</code> lalu buka dialog install CA Android (butuh PIN).</p></div>
+        <div class="mcard"><div class="mcard-head"><span class="mkey">[6]</span></div>
+          <b>Burp Short CA</b><p>Panggil <code>gen_burp_short_ca.py</code> (default 90 hari), bisa sekalian install ke system CA &amp; hapus hash lama.</p></div>
+        <div class="mcard"><div class="mcard-head"><span class="mkey">[7]</span></div>
+          <b>Ganti device</b><p>Pilih ulang serial dari <code>adb devices</code> tanpa keluar menu.</p></div>
+        <div class="mcard"><div class="mcard-head"><span class="mkey">[0]</span></div>
+          <b>Keluar</b><p>Tutup menu. Proxy HP tetap seperti terakhir — jangan lupa <code>[2] Disconnect</code> kalau mau normal.</p></div>
+      </div>
+    </section>
+
+    <!-- 06 DIAGNOSA -->
+    <section class="section" id="diagnosa">
+      <div class="sec-head"><span class="sec-num">06</span><div>
+        <h2>Diagnosa: "HP gak ada internet padahal Wi-Fi &amp; ping normal"</h2>
+        <p>Jalankan menu <code>[4] Diagnosa cepat</code> (atau <code>-a diagnose</code>), lalu cocokkan kondisinya</p>
+      </div></div>
+      <div class="diag-root"><span class="q">?</span> Apa nilai <code>http_proxy</code> di hasil diagnosa?</div>
+      <div class="diag-list">
+        <div class="diag healthy">
+          <div class="diag-title"><span class="status ok"></span> <code>http_proxy = :0</code> / kosong</div>
+          <div class="diag-grid"><div class="diag-cell"><span>KESIMPULAN</span>Proxy MATI → internet HP seharusnya normal (tanpa Burp).</div>
+          <div class="diag-cell fix"><span>TINDAKAN</span>Tidak perlu apa-apa.</div></div>
+        </div>
+        <div class="diag issue">
+          <div class="diag-title"><span class="status bad"></span> <code>127.0.0.1:8080</code> + <code>adb reverse tcp:8080</code> hilang</div>
+          <div class="diag-grid"><div class="diag-cell"><span>PENYEBAB</span>Kabel dicabut / adb daemon restart, tapi <code>http_proxy</code> tetap nyala.</div>
+          <div class="diag-cell fix"><span>FIX</span>Colok kabel + <code>[1] Connect → [1] Normal</code>, atau <code>[2] Disconnect</code> kalau mau lepas Burp.</div></div>
+        </div>
+        <div class="diag issue">
+          <div class="diag-title"><span class="status bad"></span> <code>127.0.0.1:8080</code> + <code>PC :8080 MATI</code></div>
+          <div class="diag-grid"><div class="diag-cell"><span>PENYEBAB</span>Burp belum jalan atau listener bukan <code>127.0.0.1:8080</code>.</div>
+          <div class="diag-cell fix"><span>FIX</span>Nyalakan Burp / sesuaikan <code>-Port</code>, atau <code>[2] Disconnect</code>.</div></div>
+        </div>
+        <div class="diag branch">
+          <div class="diag-title"><span class="status warn"></span> Normal konek, tapi WebView kena <code>-213</code></div>
+          <div class="diag-grid"><div class="diag-cell"><span>PENYEBAB</span>Leaf Burp 365 hari ditolak Chromium 159+ / Cronet.</div>
+          <div class="diag-cell fix"><span>FIX</span>Pasang CA 90 hari, baru pakai <code>[1] Connect → [2] ShortLeaf</code>.</div></div>
+        </div>
+        <div class="diag issue">
+          <div class="diag-title"><span class="status bad"></span> <code>127.0.0.1:9090</code> + TLS abort / semua HTTPS gagal</div>
+          <div class="diag-grid"><div class="diag-cell"><span>PENYEBAB</span>Forwarder <code>:9090</code> lama / ALPN <code>http/1.1</code> + double TLS ditolak app.</div>
+          <div class="diag-cell fix"><span>FIX</span>Balik ke <b>Normal</b> (<code>[1] → [1]</code>). ShortLeaf auto-restart forwarder lama tapi tetap lebih rapuh.</div></div>
+        </div>
+        <div class="diag issue">
+          <div class="diag-title"><span class="status bad"></span> <code>127.0.0.1:9090</code> + <code>PC :9090 MATI</code> / reverse hilang</div>
+          <div class="diag-grid"><div class="diag-cell"><span>PENYEBAB</span>Forwarder Python belum jalan atau <code>cryptography</code> belum ada.</div>
+          <div class="diag-cell fix"><span>FIX</span><code>python -m pip install cryptography</code>, lalu Connect ShortLeaf ulang (auto-start).</div></div>
+        </div>
+      </div>
+
+      <h3 class="subhead">Troubleshooting cepat</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Gejala</th><th>Penyebab / Fix</th></tr></thead>
+          <tbody>
+            <tr><td><code>ERR_CERT_VALIDITY_TOO_LONG (-213)</code></td><td>Leaf Burp 365 hari → pasang CA 90 hari, baru pakai <b>[2] ShortLeaf</b></td></tr>
+            <tr><td>ShortLeaf selalu "No internet" / HTTPS abort</td><td>Forwarder lama ngendap di <code>:9090</code> / ALPN <code>http/1.1</code> → balik ke <b>[1] Normal</b> (recommended)</td></tr>
+            <tr><td>Play Store / download APK stuck 0%</td><td><code>adb shell settings put global http_proxy :0</code>, update, lalu connect lagi</td></tr>
+            <tr><td><code>adb reverse</code> kosong</td><td>Cek kabel data &amp; <code>adb devices</code>, jalankan Connect ulang</td></tr>
+            <tr><td><code>bash: adb_burp.sh</code> permission denied</td><td><code>chmod +x adb_burp.sh</code>; di WSL set <code>ADB_BURP_ADB=/mnt/c/platform-tools/adb.exe</code></td></tr>
+            <tr><td><code>-Action disconnect</code> nggak hapus reverse <code>9090</code></td><td>Sekarang disconnect otomatis hapus <code>8080</code> &amp; <code>9090</code>, tanpa flag tambahan</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 07 FLAG -->
+    <section class="section" id="flag">
+      <div class="sec-head"><span class="sec-num">07</span><div>
+        <h2>Peta flag per versi</h2>
+        <p>Sama untuk mode interaktif maupun CLI / scripting</p>
+      </div></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Fitur</th><th><code>.ps1</code> / <code>.bat</code></th><th><code>.py</code></th><th><code>.sh</code></th></tr></thead>
+          <tbody>
+            <tr><td>Connect Normal <span class="tag req">DEFAULT</span></td><td><code>-Action connect</code></td><td><code>-a connect</code></td><td><code>-a connect</code></td></tr>
+            <tr><td>Connect ShortLeaf <span class="tag cond">FALLBACK</span></td><td><code>-ShortLeaf -Action connect</code></td><td><code>--short-leaf -a connect</code></td><td><code>--short-leaf -a connect</code></td></tr>
+            <tr><td>Connect LAN</td><td><code>-Lan -LanHost &lt;ip&gt;</code></td><td><code>--lan --lan-host &lt;ip&gt;</code></td><td><code>--lan --lan-host &lt;ip&gt;</code></td></tr>
+            <tr><td>Port Burp / Serial</td><td><code>-Port 8080 -Serial &lt;id&gt;</code></td><td><code>-p 8080 -s &lt;id&gt;</code></td><td><code>-p 8080 -s &lt;id&gt;</code></td></tr>
+            <tr><td>Disconnect (hapus 8080 + 9090)</td><td><code>-Action disconnect</code></td><td><code>-a disconnect</code></td><td><code>-a disconnect</code></td></tr>
+            <tr><td>Status</td><td><code>-Action status</code></td><td><code>-a status</code></td><td><code>-a status</code></td></tr>
+            <tr><td>Diagnosa</td><td><code>-Interactive</code> → <code>[4]</code></td><td><code>-a diagnose</code></td><td><code>-a diagnose</code></td></tr>
+            <tr><td>Install cert</td><td><code>-Action cert -CertPath &lt;file&gt;</code></td><td><code>-a cert --cert-path &lt;file&gt;</code></td><td><code>-a cert --cert-path &lt;file&gt;</code></td></tr>
+            <tr><td>Paksa menu / Path adb</td><td><code>-Interactive</code> / <code>-Adb &lt;path&gt;</code></td><td><code>-i</code> / <code>--adb &lt;path&gt;</code></td><td><code>-i</code> / <code>--adb &lt;path&gt;</code> / <code>ADB_BURP_ADB</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout danger"><span class="ci">🔒</span><div>
+        <b>Jangan upload private key.</b> <code>ca-short/</code>, <code>proxy_capture.log</code>, <code>*.burp</code>,
+        <code>*.key</code>, <code>*.der</code>, <code>*.pem</code>, <code>*.crt</code>, <code>*.cer</code> sudah di-blok <code>.gitignore</code>.
+        Siapa pun yang clone wajib generate CA sendiri. Pencatatan traffic <b>MATI by default</b>.
+      </div></div>
+    </section>
+
+    <footer>
+      <b>ADB BURP MOBILE</b> · Panduan visual ini bisa dibuka langsung di browser atau di-render GitHub Pages.
+      Dokumentasi lengkap: <a href="README.md">README.md</a> · <a href="ADB_BURP_README.md">ADB_BURP_README.md</a>.<br>
+      Gunakan hanya pada perangkat &amp; akun milik sendiri atau dengan izin tertulis (bug bounty sesuai scope / lab).
+      Tidak menyediakan bypass lisensi Burp maupun circumvention otentikasi pihak ketiga.
+    </footer>
+  </main>
 </div>
 
-<div class="tabpane active" data-mode="normal" data-group="cmd-normal">
-  <h3>Alur Normal</h3>
-  <div class="flow">
-    <div class="node"><span class="ico">📱</span><span class="t">App</span><span class="d"><code>127.0.0.1:8080</code></span></div>
-    <div class="arrow">➜</div>
-    <div class="node"><span class="ico">🔌</span><span class="t">adb reverse</span><span class="d"><code>tcp:8080 → tcp:8080</code></span></div>
-    <div class="arrow">➜</div>
-    <div class="node burp"><span class="ico">🟠</span><span class="t">Burp :8080</span><span class="d">langsung</span></div>
-  </div>
-  <p class="muted"><b>Recommended / default.</b> Tanpa forwarder TLS, langsung ke Burp. Ganti port kalau Burp listener bukan <code>8080</code>.</p>
-  <div class="tabs" data-group="cmd-normal">
-    <button class="tab active" data-cmd="ps">PowerShell</button>
-    <button class="tab" data-cmd="bat">CMD</button>
-    <button class="tab" data-cmd="py">Python</button>
-    <button class="tab" data-cmd="sh">Bash</button>
-  </div>
-  <div class="tabpane active" data-cmd="ps"><pre class="cmdline"><button class="copy">copy</button><code>.\adb_burp.ps1 -Action connect -Port 8080 -Serial &lt;SERIAL&gt;
-.\adb_burp.ps1 -Action disconnect -Port 8080 -Serial &lt;SERIAL&gt;</code></pre></div>
-  <div class="tabpane" data-cmd="bat"><pre class="cmdline"><button class="copy">copy</button><code>adb_burp.bat -Action connect -Port 8080
-adb_burp.bat -Action disconnect -Port 8080</code></pre></div>
-  <div class="tabpane" data-cmd="py"><pre class="cmdline"><button class="copy">copy</button><code>python adb_burp.py -a connect -p 8080 -s &lt;SERIAL&gt;
-python adb_burp.py -a disconnect -p 8080 -s &lt;SERIAL&gt;</code></pre></div>
-  <div class="tabpane" data-cmd="sh"><pre class="cmdline"><button class="copy">copy</button><code>./adb_burp.sh -a connect -p 8080 -s &lt;SERIAL&gt;
-./adb_burp.sh -a disconnect -p 8080 -s &lt;SERIAL&gt;</code></pre></div>
-</div>
-
-<div class="tabpane" data-mode="lan" data-group="cmd-lan">
-  <h3>Alur LAN</h3>
-  <div class="flow">
-    <div class="node"><span class="ico">📱</span><span class="t">App (Wi-Fi)</span><span class="d"><code>192.168.1.10:8080</code></span></div>
-    <div class="arrow">➜</div>
-    <div class="node"><span class="ico">📶</span><span class="t">LAN / Wi-Fi</span><span class="d">tanpa kabel USB</span></div>
-    <div class="arrow">➜</div>
-    <div class="node burp"><span class="ico">🟠</span><span class="t">Burp *:8080</span><span class="d">wajib All interfaces</span></div>
-  </div>
-  <div class="warn"><b>Wajib:</b> di Burp → <i>Proxy settings</i>, listener di-bind ke <b>All interfaces</b> (<code>*:8080</code>), bukan <code>127.0.0.1:8080</code>. HP &amp; PC harus satu jaringan.</div>
-  <div class="tabs" data-group="cmd-lan">
-    <button class="tab active" data-cmd="ps">PowerShell</button>
-    <button class="tab" data-cmd="bat">CMD</button>
-    <button class="tab" data-cmd="py">Python</button>
-    <button class="tab" data-cmd="sh">Bash</button>
-  </div>
-  <div class="tabpane active" data-cmd="ps"><pre class="cmdline"><button class="copy">copy</button><code>.\adb_burp.ps1 -Lan -LanHost 192.168.1.10 -Port 8080 -Serial &lt;SERIAL&gt;</code></pre></div>
-  <div class="tabpane" data-cmd="bat"><pre class="cmdline"><button class="copy">copy</button><code>adb_burp.bat -Lan -LanHost 192.168.1.10 -Port 8080</code></pre></div>
-  <div class="tabpane" data-cmd="py"><pre class="cmdline"><button class="copy">copy</button><code>python adb_burp.py --lan --lan-host 192.168.1.10 -p 8080 -s &lt;SERIAL&gt;</code></pre></div>
-  <div class="tabpane" data-cmd="sh"><pre class="cmdline"><button class="copy">copy</button><code>./adb_burp.sh --lan --lan-host 192.168.1.10 -p 8080 -s &lt;SERIAL&gt;</code></pre></div>
-</div>
-
-<h2>4. Cara pakai dari nol (step by step)</h2>
-<ol class="steps">
-  <li><b>Siapkan environment</b> USB debugging aktif, <code>adb devices</code> muncul <code>device</code>, Burp jalan di <code>127.0.0.1:8080</code>. (Python 3.8+ &amp; <code>cryptography</code> cuma perlu kalau nanti pakai ShortLeaf.)</li>
-  <li><b>Setup Burp Short CA (opsional, cuma kalau nanti butuh ShortLeaf / kena -213)</b>
-    <pre class="cmdline"><button class="copy">copy</button><code>python gen_burp_short_ca.py --days 90 --install --serial &lt;SERIAL&gt;</code></pre>
-    Import <code>ca-short/ca.der</code> + <code>ca-short/server.key.pkcs8.der</code> ke Burp (<i>Proxy → Proxy settings → Import/export CA</i>), <b>restart Burp</b>, <b>reboot HP</b>. Tanpa root: pakai menu [5] atau <code>http://burp</code> + Magisk <code>trustusercerts</code>.
-  </li>
-  <li><b>Buka menu interaktif</b>
-    <pre class="cmdline"><button class="copy">copy</button><code>.\adb_burp.ps1        # PowerShell
-adb_burp.bat          # CMD
-python adb_burp.py    # Python
-./adb_burp.sh         # Linux / macOS</code></pre>
-    Tekan Enter untuk menerima default; kalau &gt;1 device, pilih nomor/serial dulu.
-  </li>
-  <li><b>Pilih [1] Connect → [1] Normal → Enter</b> (atau pakai perintah CLI di bagian 2). Tunggu muncul <code>[+] Proxy aktif: 127.0.0.1:8080</code>. Kalau baru kena <code>-213</code>, pilih <code>[2] ShortLeaf</code>.</li>
-  <li><b>Cek Burp</b> → <i>Proxy → HTTP history</i>: request dari aplikasi harus muncul. Matikan Intercept kalau belum mau memodifikasi, lalu pakai <b>Repeater / Intruder</b> sesuai scope.</li>
-  <li><b>Selesai? Pilih [2] Disconnect</b> → set <code>http_proxy = :0</code> &amp; hapus <code>adb reverse</code>, internet HP balik normal. (<code>short_leaf_proxy.py</code> tetap menganggur di PC, nggak mengganggu.)</li>
-</ol>
-
-<h2>5. Menu interaktif — ringkasan tiap fitur</h2>
-<div class="grid">
-  <div class="mcard"><b>[1] Connect</b><p>3 mode: <b>[1] Normal (recommended)</b>, [2] ShortLeaf (fallback <code>-213</code>, leaf ≤60d), [3] LAN (ke IP PC). Auto-detect device.</p></div>
-  <div class="mcard"><b>[2] Disconnect</b><p>Set <code>http_proxy :0</code> + hapus <code>adb reverse</code> <code>8080</code> &amp; <code>9090</code>.</p></div>
-  <div class="mcard"><b>[3] Status</b><p>Cetak <code>http_proxy</code>, daftar <code>adb reverse</code>, dan serial device aktif.</p></div>
-  <div class="mcard"><b>[4] Diagnosa cepat</b><p>Cek proxy, reverse, listener <code>:9090</code>/<code>:8080</code>, CA sistem, IP <code>wlan0</code> + kasih kesimpulan &amp; perintah fix.</p></div>
-  <div class="mcard"><b>[5] Install CA cert</b><p>Push <code>.crt/.cer</code> ke <code>/sdcard/burp-cert.crt</code> lalu buka dialog install CA Android (butuh PIN).</p></div>
-  <div class="mcard"><b>[6] Burp Short CA</b><p>Panggil <code>gen_burp_short_ca.py</code> (default 90 hari), bisa sekalian install ke system CA &amp; hapus hash CA lama.</p></div>
-  <div class="mcard"><b>[7] Ganti device</b><p>Pilih ulang serial dari <code>adb devices</code> tanpa keluar menu.</p></div>
-  <div class="mcard"><b>[0] Keluar</b><p>Tutup menu. Proxy HP tetap seperti terakhir — jangan lupa Disconnect kalau mau normal.</p></div>
-</div>
-
-<h2>6. Pohon diagnosa: "HP gak ada internet padahal Wi-Fi &amp; ping normal"</h2>
-<div class="tree">
-<span class="q">Jalankan [4] Diagnosa / <code>-a diagnose</code></span>
- ├─ <span class="y">http_proxy = :0 / kosong</span> → proxy MATI, internet normal ✅
- └─ <span class="n">http_proxy = 127.0.0.1:8080 (Normal — recommended)</span>
-      ├─ <span class="n">adb reverse tcp:8080 HILANG</span>
-      │    └─ <span class="f">FIX:</span> colok kabel + Connect Normal ulang (atau Disconnect kalau mau lepas Burp)
-      ├─ <span class="n">PC :8080 MATI</span>
-      │    └─ <span class="f">FIX:</span> nyalakan Burp, atau Disconnect
-      └─ <span class="y">konek, tapi WebView kena <code>-213</code></span>
-           └─ <span class="f">FIX:</span> baru pakai Connect → [2] ShortLeaf + CA 90 hari
- └─ <span class="n">http_proxy = 127.0.0.1:9090 (ShortLeaf — fallback)</span>
-      ├─ <span class="n">TLS abort / semua HTTPS gagal / "No internet"</span>
-      │    └─ <span class="f">FIX:</span> balik ke <b>Normal</b> ([1] → [1]); ShortLeaf otomatis restart forwarder lama tapi tetap lebih rapuh
-      ├─ <span class="n">PC :9090 MATI</span>
-      │    └─ <span class="f">FIX:</span> Connect → [2] ShortLeaf (auto-restart + start <code>short_leaf_proxy.py</code>)
-</div>
-
-<h3>Troubleshooting cepat</h3>
-<table>
-<tr><th>Gejala</th><th>Penyebab / Fix</th></tr>
-<tr><td><code>ERR_CERT_VALIDITY_TOO_LONG (-213)</code></td><td>Leaf Burp 365 hari → baru pakai <b>[2] ShortLeaf</b> + CA 90 hari</td></tr>
-<tr><td>ShortLeaf selalu "No internet" / HTTPS abort</td><td>Forwarder lama ngendap di <code>:9090</code> / ALPN <code>http/1.1</code> → balik ke <b>[1] Normal</b> (recommended); ShortLeaf sekarang auto-restart forwarder lama</td></tr>
-<tr><td>Play Store / download APK stuck 0%</td><td><code>adb shell settings put global http_proxy :0</code>, update, lalu connect lagi</td></tr>
-<tr><td><code>adb reverse</code> kosong</td><td>Cek kabel &amp; <code>adb devices</code>, jalankan Connect ulang</td></tr>
-<tr><td><code>bash: adb_burp.sh</code> permission denied</td><td><code>chmod +x adb_burp.sh</code>; di Windows set <code>ADB_BURP_ADB=/mnt/c/platform-tools/adb.exe</code> kalau WSL</td></tr>
-<tr><td>CLI <code>-Action disconnect</code> nggak hapus reverse <code>9090</code></td><td>Sekarang disconnect otomatis hapus reverse <code>8080</code> &amp; <code>9090</code>, tidak perlu flag tambahan</td></tr>
-</table>
-
-<h2>7. Peta flag per versi</h2>
-<table>
-<tr><th>Fitur</th><th><code>adb_burp.ps1</code> / <code>.bat</code></th><th><code>adb_burp.py</code></th><th><code>adb_burp.sh</code></th></tr>
-<tr><td>Connect Normal (recommended)</td><td><code>-Action connect</code></td><td><code>-a connect</code></td><td><code>-a connect</code></td></tr>
-<tr><td>Connect ShortLeaf (fallback)</td><td><code>-ShortLeaf -Action connect</code></td><td><code>--short-leaf -a connect</code></td><td><code>--short-leaf -a connect</code></td></tr>
-<tr><td>Connect LAN</td><td><code>-Lan -LanHost &lt;ip&gt;</code></td><td><code>--lan --lan-host &lt;ip&gt;</code></td><td><code>--lan --lan-host &lt;ip&gt;</code></td></tr>
-<tr><td>Port Burp / Serial</td><td><code>-Port 8080 -Serial &lt;id&gt;</code></td><td><code>-p 8080 -s &lt;id&gt;</code></td><td><code>-p 8080 -s &lt;id&gt;</code></td></tr>
-<tr><td>Disconnect (hapus 8080 + 9090)</td><td><code>-Action disconnect</code></td><td><code>-a disconnect</code></td><td><code>-a disconnect</code></td></tr>
-<tr><td>Status</td><td><code>-Action status</code></td><td><code>-a status</code></td><td><code>-a status</code></td></tr>
-<tr><td>Diagnosa</td><td><code>-Interactive</code> → <code>[4]</code></td><td><code>-a diagnose</code></td><td><code>-a diagnose</code></td></tr>
-<tr><td>Install cert</td><td><code>-Action cert -CertPath &lt;file&gt;</code></td><td><code>-a cert --cert-path &lt;file&gt;</code></td><td><code>-a cert --cert-path &lt;file&gt;</code></td></tr>
-<tr><td>Paksa menu / Path adb</td><td><code>-Interactive</code> / <code>-Adb &lt;path&gt;</code></td><td><code>-i</code> / <code>--adb &lt;path&gt;</code></td><td><code>-i</code> / <code>--adb &lt;path&gt;</code> / <code>ADB_BURP_ADB</code></td></tr>
-</table>
-
-<div class="danger"><b>⚠️ Jangan upload private key.</b> Folder <code>ca-short/</code>, <code>proxy_capture.log</code>, <code>*.burp</code>, <code>*.key</code>, <code>*.der</code>, <code>*.pem</code>, <code>*.crt</code>, <code>*.cer</code> sudah di-blok <code>.gitignore</code>. Siapa pun yang clone wajib generate CA sendiri.</div>
-
-<footer>
-  <b>ADB-BURPSUITE-CONNECTOR</b> · Panduan visual ini bisa dibuka langsung di browser atau di-render GitHub Pages.
-  Dokumentasi lengkap: <a href="README.md">README.md</a> dan <a href="ADB_BURP_README.md">ADB_BURP_README.md</a>.<br>
-  Gunakan hanya pada perangkat &amp; akun milik sendiri atau dengan izin tertulis (bug bounty sesuai scope / lab). Tidak menyediakan bypass lisensi Burp maupun circumvention otentikasi pihak ketiga.
-</footer>
-
-</div>
 <script>
-function activateTabs(scope, attr, val){
-  const base = scope === 'root' ? '' : '[data-group="' + scope + '"] ';
-  document.querySelectorAll(base + 'button.tab[data-' + attr + ']').forEach(el=>{
-    el.classList.toggle('active', el.dataset[attr] === val);
+(function(){
+  // Scoped tab switching: mode tabs -> #mode children, cmd tabs -> their .mode-panel children
+  document.addEventListener('click', function(e){
+    var tab = e.target.closest('[data-tab]');
+    if(tab){
+      var bar = tab.closest('[data-tabs]');
+      if(!bar) return;
+      var kind = bar.dataset.tabs;
+      var val = tab.dataset.tab;
+      var scope = bar.parentElement;
+      var panelAttr = kind === 'mode' ? 'data-panel' : 'data-cmd';
+
+      bar.querySelectorAll('[data-tab]').forEach(function(b){
+        var on = b.dataset.tab === val;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      scope.querySelectorAll('[' + panelAttr + ']').forEach(function(p){
+        p.classList.toggle('active', p.getAttribute(panelAttr) === val);
+      });
+      return;
+    }
+
+    var copy = e.target.closest('button.copy');
+    if(copy){
+      var panel = copy.closest('.code-panel');
+      var code = panel && panel.querySelector('code');
+      if(!code) return;
+      var text = code.innerText;
+      var done = function(){
+        var old = copy.dataset.old || copy.textContent;
+        copy.dataset.old = old;
+        copy.textContent = 'Copied ✓';
+        copy.classList.add('done');
+        setTimeout(function(){ copy.textContent = old; copy.classList.remove('done'); }, 1300);
+      };
+      if(navigator.clipboard && navigator.clipboard.writeText){
+        navigator.clipboard.writeText(text).then(done).catch(function(){ fallbackCopy(text, done); });
+      } else { fallbackCopy(text, done); }
+    }
   });
-  document.querySelectorAll(base + '.tabpane[data-' + attr + ']').forEach(p=>{
-    p.classList.toggle('active', p.dataset[attr] === val);
-  });
-}
-document.addEventListener('click', e=>{
-  const tab = e.target.closest('button.tab');
-  if(tab){
-    const attr = tab.dataset.mode ? 'mode' : 'cmd';
-    const group = tab.closest('[data-group]');
-    const scope = group ? group.dataset.group : 'root';
-    activateTabs(scope, attr, tab.dataset[attr]);
-    return;
+
+  function fallbackCopy(text, done){
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.cssText = 'position:fixed;opacity:0;left:-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); done(); } catch(err){}
+    document.body.removeChild(ta);
   }
-  const copy = e.target.closest('button.copy');
-  if(copy){
-    const txt = copy.parentElement.querySelector('code').innerText;
-    navigator.clipboard?.writeText(txt).then(()=>{
-      const old = copy.textContent; copy.textContent='copied!';
-      setTimeout(()=>copy.textContent=old, 1200);
-    }).catch(()=>{});
+
+  // Highlight current section in sidebar while scrolling
+  var links = Array.prototype.slice.call(document.querySelectorAll('.toc a'));
+  var sections = links.map(function(a){ return document.querySelector(a.getAttribute('href')); }).filter(Boolean);
+  if('IntersectionObserver' in window){
+    var io = new IntersectionObserver(function(entries){
+      entries.forEach(function(en){
+        if(en.isIntersecting){
+          links.forEach(function(a){
+            a.classList.toggle('active', a.getAttribute('href') === '#' + en.target.id);
+          });
+        }
+      });
+    }, {rootMargin:'-20% 0px -70% 0px'});
+    sections.forEach(function(s){ io.observe(s); });
   }
-});
+})();
 </script>
 </body>
 </html>
