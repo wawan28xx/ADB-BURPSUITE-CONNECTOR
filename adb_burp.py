@@ -12,7 +12,7 @@ uses short_leaf_proxy.py (needs `cryptography`) to serve <=60-day leaf certs.
 Usage:
   python adb_burp.py                         # interactive menu
   python adb_burp.py --short-leaf --action connect --serial <SERIAL>
-  python adb_burp.py --short-leaf --action disconnect --serial <SERIAL>
+  python adb_burp.py --action disconnect --serial <SERIAL>
   python adb_burp.py --action status --serial <SERIAL>
   python adb_burp.py --action diagnose --serial <SERIAL>
 """
@@ -255,10 +255,10 @@ def connect(adb: str, serial: str, port: int, short_leaf: bool, lan: bool, lan_h
     warn("HTTPS butuh CA Burp terpasang (http://burp atau menu [5])")
     info("NEXT: buka Burp > Proxy > Intercept OFF, lalu Proxy > HTTP history untuk lihat request.")
     info("      Buka aplikasi target di HP sekarang. Kalau request sudah muncul, lanjut uji di Repeater/Intruder sesuai scope.")
-    info(f"SELESAI? Matikan proxy supaya internet HP normal: pilih menu [2], atau python adb_burp.py --short-leaf -a disconnect -s {serial}")
+    info(f"SELESAI? Matikan proxy supaya internet HP normal: pilih menu [2], atau python adb_burp.py -a disconnect -s {serial}")
 
 
-def disconnect(adb: str, serial: str, port: int, short_leaf: bool):
+def disconnect(adb: str, serial: str, port: int = 8080):
     run_adb(adb, ["shell", "settings", "put", "global", "http_proxy", ":0"], serial, True)
     rev = get_reverse(adb, serial)
     removed = []
@@ -302,10 +302,13 @@ def diagnose(adb: str, serial: str):
         ok("Proxy device MATI -> internet app seharusnya normal (tanpa Burp).")
     elif "127.0.0.1:9090" in proxy and "tcp:9090" not in rev:
         err("PENYEBAB: http_proxy aktif tapi adb reverse tcp:9090 HILANG -> app 'no internet'.")
-        info(f"Fix: python adb_burp.py --short-leaf -a connect -s {serial}")
+        info(f"Fix: python adb_burp.py -a connect -s {serial} (Normal), atau --short-leaf kalau butuh -213")
     elif "127.0.0.1:9090" in proxy and not port_open(9090):
         err("PENYEBAB: forwarder short_leaf_proxy.py (:9090) di PC MATI.")
-        info(f"Fix: python adb_burp.py --short-leaf -a connect -s {serial}")
+        info(f"Fix: python adb_burp.py -a connect -s {serial} (Normal), atau --short-leaf kalau butuh -213")
+    elif "127.0.0.1:8080" in proxy and "tcp:8080" not in rev:
+        err("PENYEBAB: http_proxy aktif tapi adb reverse tcp:8080 HILANG -> app 'no internet'.")
+        info(f"Fix: python adb_burp.py -a connect -s {serial}")
     elif "127.0.0.1:8080" in proxy and not port_open(8080):
         err("PENYEBAB: Burp (:8080) di PC MATI.")
         info(f"Fix: nyalakan Burp, atau python adb_burp.py -a disconnect -s {serial}")
@@ -390,15 +393,8 @@ def interactive(adb: str, serial: str):
                 info(f"Akan: adb reverse tcp:{p} tcp:{p}, lalu set http_proxy=127.0.0.1:{p}")
             connect(adb, serial, p, sl, lan, host_override)
         elif c == "2":
-            rev = get_reverse(adb, serial)
-            default = "9090" if "tcp:9090" in rev else "8080"
-            p_raw = input(f"Hapus reverse tcp:<port> [{default}]: ").strip()
-            try:
-                p = int(p_raw) if p_raw else int(default)
-            except ValueError:
-                warn("Port tidak valid")
-                continue
-            disconnect(adb, serial, p, p == 9090)
+            info("Mematikan proxy device + menghapus adb reverse (8080 & 9090 kalau ada)...")
+            disconnect(adb, serial)
         elif c == "3":
             status(adb, serial)
         elif c == "4":
@@ -448,7 +444,7 @@ def main():
     if args.action == "connect":
         connect(adb, serial, args.port, args.short_leaf, args.lan, args.lan_host)
     elif args.action == "disconnect":
-        disconnect(adb, serial, args.port, args.short_leaf)
+        disconnect(adb, serial, args.port)
     elif args.action == "status":
         status(adb, serial)
     elif args.action == "diagnose":

@@ -24,7 +24,7 @@ for /f %%I in ('powershell -NoProfile -Command "[Console]::IsInputRedirected" ^<
 if /I "%STDIN_REDIR%"=="True" (
   echo [!] Mode non-interaktif terdeteksi ^(stdin ter-redirect^).
   echo     Menu interaktif butuh terminal asli; gunakan argumen CLI, misalnya:
-  echo       adb_burp.bat -ShortLeaf -Action connect
+  echo       adb_burp.bat -Action connect
   exit /b 1
 )
 
@@ -129,14 +129,7 @@ pause
 goto Menu
 
 :Disconnect
-set "P=8080"
-set /p "P=Hapus reverse tcp:<port> [8080]: "
-if not defined P set "P=8080"
-if "%P%"=="9090" (
-  powershell -NoProfile -ExecutionPolicy Bypass -File "%PS1%" -ShortLeaf -Action disconnect -Serial %SERIAL%
-) else (
-  powershell -NoProfile -ExecutionPolicy Bypass -File "%PS1%" -Action disconnect -Port %P% -Serial %SERIAL%
-)
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PS1%" -Action disconnect -Serial %SERIAL%
 echo.
 pause
 goto Menu

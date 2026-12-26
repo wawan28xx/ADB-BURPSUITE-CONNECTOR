@@ -1,9 +1,15 @@
-# adb_burp.ps1 — Android ↔ Burp Suite Proxy (Interaktif + Short-Leaf TLS)
+# ADB BURP MOBILE — Panduan Teknis Lengkap (Android ↔ Burp Suite)
 
-Toolkit untuk menghubungkan **Android lewat USB/ADB** ke **Burp Suite** tanpa perlu
-setting proxy Wi-Fi, dengan dukungan **mode interaktif** dan **short-leaf TLS forwarder**
-untuk mengatasi `net::ERR_CERT_VALIDITY_TOO_LONG (-213)` pada Android WebView 159+ /
-Cronet / Play Integrity.
+Toolkit untuk menghubungkan **Android lewat USB/ADB** ke **Burp Suite** tanpa setting
+proxy Wi-Fi, dengan **mode interaktif** + CLI di 4 platform, serta **short-leaf TLS
+forwarder** untuk mengatasi `net::ERR_CERT_VALIDITY_TOO_LONG (-213)` pada
+Android WebView 159+ / Cronet / Play Integrity.
+
+> 🟢 **Baru pertama kali?** Baca [README.md](README.md) untuk glosarium orang awam,
+> instalasi dependensi dari nol (ADB, driver, Burp, Python/cryptography, CA), dan
+> langkah copy-paste 5 menit. Panduan ini membahas detail teknis, arsitektur, CLI,
+> setup Short CA, dan troubleshooting mendalam.
+> 📊 **Diagram visual interaktif:** [workflow.html](workflow.html)
 
 > ⚠️ **Legal:** Gunakan hanya pada perangkat, akun, dan aplikasi milik sendiri atau
 > dengan izin tertulis (bug bounty sesuai scope / laboratory). Tool ini tidak melakukan
@@ -16,7 +22,7 @@ Cronet / Play Integrity.
 - [Kenapa tool ini ada](#kenapa-tool-ini-ada)
 - [Arsitektur](#arsitektur)
 - [Struktur file](#struktur-file)
-- [Persyaratan](#persyaratan)
+- [Dependensi & checklist instalasi](#dependensi--checklist-instalasi)
 - [Quick start (interaktif)](#quick-start-interaktif)
 - [Menu interaktif](#menu-interaktif)
 - [Mode CLI / scripting](#mode-cli--scripting)
@@ -24,6 +30,7 @@ Cronet / Play Integrity.
 - [Alur kerja harian](#alur-kerja-harian)
 - [Troubleshooting](#troubleshooting)
 - [Keamanan & GitHub hygiene](#keamanan--github-hygiene)
+- [Referensi](#referensi)
 
 ---
 
@@ -33,11 +40,11 @@ Tiga masalah klasik saat memasang proxy Burp di Android:
 
 1. **Proxy Wi-Fi ribet & gampang putus.** `settings put global http_proxy <ip>:8080`
    bergantung IP LAN yang bisa berubah (apalagi kalau HP nyambung ke hotspot tether
-   laptop). Solusinya `adb reverse tcp:9090 tcp:9090`, jadi HP selalu menuju
-   `127.0.0.1:9090` yang diteruskan lewat kabel USB ke PC.
+   laptop). Solusinya **`adb reverse tcp:8080 tcp:8080`**, jadi HP selalu menuju
+   `127.0.0.1:8080` yang diteruskan lewat kabel USB ke PC — tanpa peduli IP Wi-Fi.
 2. **`adb reverse` bisa hilang** (kabel dicabut, adb daemon restart, reboot HP),
    sementara `global http_proxy` tetap nyala. Akibatnya semua app yang patuh proxy
-   kehilangan internet, padahal `ping` & Wi-Fi normal. Menu **Diagnosa** mendeteksi
+   kehilangan internet, padahal `ping` & Wi-Fi normal. Menu **[4] Diagnosa** mendeteksi
    kondisi ini dalam sekali jalan.
 3. **Burp 2025 memakai leaf cert 365 hari.** Chromium (Android System WebView 159+,
    Chrome 149+, Cronet / Finsky Play Integrity) menolak leaf > 200 hari dengan
@@ -51,29 +58,38 @@ Tiga masalah klasik saat memasang proxy Burp di Android:
 ## Arsitektur
 
 ### Mode Normal (`-Port 8080`, tanpa `-ShortLeaf`) — **RECOMMENDED / default**
+
 ```
 Android app  --HTTP/HTTPS-->  127.0.0.1:8080 (adb reverse via USB)
-                                    |
-                                    v
-                          Burp 127.0.0.1:8080  -->  Internet
+                                     |
+                                     v
+                           Burp 127.0.0.1:8080  -->  Internet
 ```
+
+Satu lapis TLS langsung ke Burp, HTTP/2 & Play Services stabil, tanpa forwarder tambahan.
 
 ### Mode ShortLeaf (`-ShortLeaf`, fallback hanya untuk `-213`)
+
 ```
 Android app  --TLS (leaf <=60d, CA 90d)-->  127.0.0.1:9090 (adb reverse via USB)
-                                                  |
-                                        short_leaf_proxy.py (Python)
-                                        - terminasi TLS dengan cert pendek
-                                        - CONNECT + TLS ke Burp, origin-form request
-                                                  |
-                                                  v
-                                     Burp 127.0.0.1:8080  -->  Internet
+                                                   |
+                                         short_leaf_proxy.py (Python)
+                                         - terminasi TLS dengan cert pendek
+                                         - CONNECT + TLS ke Burp, absolute-form request
+                                                   |
+                                                   v
+                                      Burp 127.0.0.1:8080  -->  Internet
 ```
 
+Menambah satu lapis TLS + memaksa ALPN `http/1.1`; lebih rapuh untuk koneksi
+Google/Play Services. **Pakai hanya kalau Normal kena `-213`** dan CA 90 hari terpasang.
+
 ### Mode LAN (`-Lan`)
+
 ```
 Android app  --HTTP/HTTPS-->  <IP-LAN-PC>:8080  -->  Burp *:8080  -->  Internet
 ```
+
 Burp wajib di-bind ke **All interfaces** (`*:8080`), bukan `127.0.0.1` saja.
 
 ---
@@ -86,36 +102,54 @@ Burp wajib di-bind ke **All interfaces** (`*:8080`), bukan `127.0.0.1` saja.
 | `adb_burp.bat` | **Versi CMD (Windows)** — wrapper menu + CLI passthrough ke `.ps1` (bebas ExecutionPolicy) |
 | `adb_burp.py` | **Versi Python (Windows/Linux/macOS)** — implementasi native stdlib, menu & CLI mirip `.ps1` |
 | `adb_burp.sh` | **Versi Bash (Linux/macOS/Git Bash)** — implementasi native, ringan |
-| `short_leaf_proxy.py` | Forwarder TLS port `9090` → Burp `8080`, leaf ≤ 60 hari |
-| `gen_burp_short_ca.py` | Generator Root CA 90 hari + installer CA ke Android (root) |
-| `ca-short/` | **LOCAL ONLY, JANGAN DI-COMMIT** — berisi private key CA & leaf |
-| `README.md` | Landing page GitHub (ringkasan + quick start semua versi) |
-| `ADB_BURP_README.md` | Dokumentasi lengkap ini |
+| `short_leaf_proxy.py` | Forwarder TLS port `9090` → Burp `8080`, leaf ≤ 60 hari (`cryptography`) |
+| `gen_burp_short_ca.py` | Generator Root CA 90 hari + installer CA ke Android (root, `cryptography`) |
+| `ca-short/` | **LOCAL ONLY, JANGAN DI-COMMIT** — private key CA & leaf sementara |
+| `README.md` | Landing page GitHub: glosarium, dependensi dari nol, quick start |
+| `ADB_BURP_README.md` | Dokumentasi teknis lengkap ini |
+| `workflow.html` | Diagram alur visual + tab perintah dengan tombol *copy* |
+| `.gitignore` | Mem-blok `ca-short/`, `proxy_capture.log`, kunci & sertifikat |
 
 ---
 
-## Persyaratan
+## Dependensi & checklist instalasi
 
-| Kebutuhan | Wajib | Catatan |
+Instalasi lengkap dari nol (cara download ADB,driver, Burp, Python, aktifkan USB debugging,
+pasang CA) ada di **[README.md → Dependensi dari nol](README.md#dependensi-dari-nol-instalasi-lengkap)**.
+Ringkasan teknis + perintah verifikasi:
+
+| Kebutuhan | Wajib | Verifikasi |
 |---|---|---|
-| Windows + PowerShell 5.1+ | ✅ (untuk `.ps1` / `.bat`) | Murni built-in cmdlet; alternatif: `.py` (semua OS) atau `.sh` (Linux/macOS) |
-| `adb.exe` | ✅ | Otomatis dicari di `PATH`, lalu `C:\platform-tools\adb.exe`; override `-Adb` |
-| Android dengan USB debugging | ✅ | `adb devices` harus berstatus `device` |
-| Burp Suite listening `127.0.0.1:8080` | ✅ | Bisa diganti `-Port` |
-| Python 3.8+ + `cryptography` | hanya `-ShortLeaf` | `pip install cryptography` |
-| Root / Magisk | untuk system CA | Supaya app non-`networkSecurityConfig` percaya CA Burp (Android 7+) |
+| Kabel USB **data** + USB debugging | ✅ | `adb devices` → `<SERIAL>	device` (bukan `unauthorized` / `offline`) |
+| Android Platform Tools (`adb`) | ✅ | `adb version`; di Windows otomatis dicari di `PATH` lalu `C:\platform-tools\adb.exe`, override `-Adb` |
+| Burp Suite listener `127.0.0.1:8080` | ✅ | *Proxy → Proxy settings* **Running**, *Intercept is off* |
+| PowerShell 5.1+ / Bash | ✅ (untuk `.ps1`/`.bat` atau `.sh`) | `$PSVersionTable.PSVersion` / `bash --version` |
+| Python 3.8+ | hanya `.py`, ShortLeaf, Short CA | `python --version` |
+| `cryptography` | **hanya ShortLeaf & Short CA** | `python -m pip install cryptography` |
+| Root / Magisk `trustusercerts` | opsional (system CA Android 7+) | `adb shell su -c "ls /system/etc/security/cacerts/"` |
+
+```powershell
+# Checklist cepat Windows
+adb version
+adb devices
+python --version                                         # opsional (Normal tidak butuh)
+python -m pip install cryptography                       # hanya jika ShortLeaf / Short CA
+.\adb_burp.ps1 -Action status
+```
+
+> Mode **Normal** + `.ps1` / `.bat` **tidak membutuhkan Python atau `cryptography`**.
 
 ---
 
 ## Quick start (interaktif)
 
-Buka PowerShell, jalankan **tanpa argumen**:
+Buka PowerShell di folder ini, jalankan **tanpa argumen**:
 
 ```powershell
 .\adb_burp.ps1
 ```
 
-Kalau ada lebih dari satu device, script akan menampilkan daftar dan meminta nomor.
+Kalau ada lebih dari satu device, script menampilkan daftar dan meminta nomor.
 Pilih **`[1] Connect`** → **`[1] Normal` (recommended)** → Enter pada port default `8080`.
 
 Atau langsung tanpa menu:
@@ -130,15 +164,15 @@ Atau langsung tanpa menu:
 ```powershell
 # Windows CMD
 adb_burp.bat
-adb_burp.bat -ShortLeaf -Action connect
+adb_burp.bat -Action connect
 
 # Python (Windows / Linux / macOS)
 python adb_burp.py
-python adb_burp.py --short-leaf -a connect -s <SERIAL>
+python adb_burp.py -a connect -s <SERIAL>
 
 # Bash (Linux / macOS / Git Bash)
 chmod +x adb_burp.sh
-./adb_burp.sh --short-leaf -a connect -s <SERIAL>
+./adb_burp.sh -a connect -s <SERIAL>
 ```
 
 ---
@@ -148,7 +182,7 @@ chmod +x adb_burp.sh
 ```
 ========================================
    ADB <-> BURP  (INTERACTIVE)
-========================================
+ ========================================
   Device aktif: <serial>
   [1] Connect   (Normal / ShortLeaf / LAN)
   [2] Disconnect (matikan proxy & hapus reverse)
@@ -162,37 +196,36 @@ chmod +x adb_burp.sh
 
 | Menu | Yang dilakukan |
 |---|---|
-| **1 — Connect** | Pilih mode **`[1] Normal` (recommended)** / `[2] ShortLeaf` (fallback `-213`) / `[3] LAN`, port Burp, lalu jalankan `adb reverse` + `settings put global http_proxy`. Pada ShortLeaf: forwarder lama di `:9090` di-restart, lalu start ulang, dan menonaktifkan captive portal detection. |
-| **2 — Disconnect** | Auto-detect port reverse yang aktif, set `http_proxy :0`, hapus reverse `8080` **dan** `9090`. |
+| **1 — Connect** | Pilih **`[1] Normal` (recommended)** / `[2] ShortLeaf` (fallback `-213`) / `[3] LAN`, port Burp, lalu jalankan `adb reverse` + `settings put global http_proxy`. Pada ShortLeaf: forwarder lama di `:9090` di-restart, start ulang, dan captive portal detection dimatikan. |
+| **2 — Disconnect** | Set `http_proxy :0`, hapus `adb reverse` `8080` **dan** `9090` yang benar-benar ada. Tidak ada prompt port. |
 | **3 — Status** | Cetak `http_proxy`, `adb reverse --list`, device. |
-| **4 — Diagnosa** | Cek proxy, reverse, listener PC `:9090`/`:8080`, proses `short_leaf_proxy.py`, proses Burp (`java`), CA terpasang, IP `wlan0`, lalu kasih kesimpulan & perintah fix. |
+| **4 — Diagnosa** | Cek proxy, reverse, listener PC `:8080`/`:9090`, proses `short_leaf_proxy.py`, proses Burp (`java`), CA terpasang, IP `wlan0`, lalu kesimpulan & perintah fix. |
 | **5 — Install CA cert** | Push `.crt/.cer` ke `/sdcard/burp-cert.crt` dan buka dialog install CA. Kosongkan path untuk instruksi manual lewat `http://burp`. |
 | **6 — Generate / install Short CA** | Panggil `gen_burp_short_ca.py --days N --install --serial <serial>` (opsional hapus hash CA lama). |
 | **7 — Ganti device** | Pilih ulang serial dari daftar `adb devices`. |
-| **0 / q / exit** | Keluar. |
+| **0 / q / exit** | Keluar (proxy HP **tidak** ikut dimatikan). |
 
-Semua prompt punya **default** — cukup tekan Enter untuk menerima nilai yang ditampilkan.
-Mode interaktif otomatis aktif bila script dijalankan **tanpa argumen di terminal**;
-bila dipanggil dari script/CI (stdin ter-redirect), perilaku tetap CLI seperti biasa.
-Paksa menu dengan `-Interactive`.
+Semua prompt punya **default** — cukup tekan Enter. Mode interaktif aktif otomatis bila
+script dijalankan **tanpa argumen di terminal**; bila dipanggil dari script/CI (stdin
+ter-redirect), perilaku tetap CLI. Paksa menu dengan `-Interactive`.
 
 ---
 
 ## Mode CLI / scripting
 
-| Parameter | Default | Keterangan |
-|---|---|---|
-| `-Action` | `connect` | `connect` \| `disconnect` \| `status` \| `cert` |
-| `-Interactive` | off | Paksa buka menu interaktif |
-| `-Serial` | auto | Serial `adb`; wajib bila >1 device (mode CLI) |
-| `-Port` | `8080` | Port listener Burp di PC. Pada ShortLeaf = port Burp upstream (forwarder tetap `:9090`) |
-| `-ShortLeaf` | off | Aktifkan forwarder leaf ≤ 60 hari |
-| `-Lan` | off | Proxy langsung ke IP LAN PC |
-| `-LanHost` | auto | Override IP LAN pada `-Lan` |
-| `-CertPath` | `''` | File `.crt/.cer` untuk `-Action cert` |
-| `-Adb` | auto | Path `adb.exe` |
+| Parameter (`.ps1` / `.bat`) | Python (`.py`) | Bash (`.sh`) | Default | Keterangan |
+|---|---|---|---|---|
+| `-Action` | `-a` / `--action` | `-a` / `--action` | `connect` | `connect` \| `disconnect` \| `status` \| `cert` (`.py`/`.sh` juga `diagnose`) |
+| `-Interactive` | `-i` / `--interactive` | `-i` / `--interactive` | off | Paksa buka menu interaktif |
+| `-Serial` | `-s` / `--serial` | `-s` / `--serial` | auto | Serial `adb`; wajib bila >1 device di mode CLI |
+| `-Port` | `-p` / `--port` | `-p` / `--port` | `8080` | Port listener Burp. Pada ShortLeaf = port Burp upstream (forwarder tetap `:9090`) |
+| `-ShortLeaf` | `--short-leaf` | `--short-leaf` | off | Aktifkan forwarder leaf ≤ 60 hari |
+| `-Lan` | `--lan` | `--lan` | off | Proxy langsung ke IP LAN PC |
+| `-LanHost` | `--lan-host` | `--lan-host` | auto | Override IP LAN pada mode LAN |
+| `-CertPath` | `--cert-path` | `--cert-path` | `''` | File `.crt/.cer` untuk action `cert` |
+| `-Adb` | `--adb` | `--adb` / `ADB_BURP_ADB` | auto | Path `adb` |
 
-Contoh:
+Contoh (PowerShell):
 
 ```powershell
 # Normal (recommended / default: Burp langsung 8080)
@@ -201,10 +234,10 @@ Contoh:
 
 # ShortLeaf (fallback kalau kena -213)
 .\adb_burp.ps1 -ShortLeaf -Action connect -Serial <SERIAL>
-.\adb_burp.ps1 -Action disconnect -Serial <SERIAL>
+.\adb_burp.ps1 -Action disconnect -Serial <SERIAL>   # flag -ShortLeaf tidak diperlukan
 
 # Cek status & diagnosa lewat menu
-.\adb_burp.ps1 -Interactive -Serial <SERIAL>
+.\adb_burp.ps1 -Interactive -Serial <SERIAL>         # lalu pilih [3] atau [4]
 
 # Mode LAN (Burp bind *:8080)
 .\adb_burp.ps1 -Lan -Port 8080 -LanHost 192.168.1.10 -Serial <SERIAL>
@@ -213,11 +246,20 @@ Contoh:
 .\adb_burp.ps1 -Action cert -CertPath C:\Burp\cacert.crt -Serial <SERIAL>
 ```
 
+Contoh (Python / Bash):
+
+```bash
+python adb_burp.py -a connect -s <SERIAL>
+python adb_burp.py -a diagnose -s <SERIAL>
+./adb_burp.sh -a connect -s <SERIAL>
+./adb_burp.sh -a diagnose -s <SERIAL>
+```
+
 ---
 
 ## Setup pertama kali: Burp Short CA
 
-Lewati bagian ini kalau memakai mode **Normal** dan CA Burp biasa sudah terpasang.
+**Lewati bagian ini kalau memakai mode Normal dan CA Burp biasa sudah terpasang.**
 
 ### 1. Generate CA 90 hari
 
@@ -225,7 +267,7 @@ Lewati bagian ini kalau memakai mode **Normal** dan CA Burp biasa sudah terpasan
 python .\gen_burp_short_ca.py --days 90
 ```
 
-Output di `ca-short/`:
+Butuh Python 3.8+ + `cryptography` (`python -m pip install cryptography`). Output di `ca-short/`:
 
 | File | Kegunaan |
 |---|---|
@@ -283,9 +325,10 @@ Cek di Burp: **Proxy → HTTP history** harus muncul request dari HP.
 .\adb_burp.ps1 -Action disconnect
 ```
 
-**Kenapa selalu disconnect?** Selama `global http_proxy = 127.0.0.1:9090`,
-semua HTTP/HTTPS app bergantung kabel USB + Burp + forwarder. Kalau salah satu
-putus, HP kelihatan "tidak ada internet" walaupun Wi-Fi & ping normal.
+**Kenapa selalu disconnect?** Selama `global http_proxy = 127.0.0.1:8080` (Normal)
+atau `127.0.0.1:9090` (ShortLeaf), semua HTTP/HTTPS app bergantung kabel USB + Burp
+(+ forwarder pada ShortLeaf). Kalau salah satu putus, HP kelihatan *"tidak ada internet"*
+walaupun Wi-Fi & ping normal.
 
 Catatan: `-Action disconnect` **tidak mematikan** proses `short_leaf_proxy.py` di PC.
 Proses itu menganggur di `:9090` dan tidak mengganggu HP. Kalau ingin membersihkannya:
@@ -302,13 +345,13 @@ Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
 
 | Gejala | Penyebab paling umum | Fix |
 |---|---|---|
-| HP "no internet" di app, padahal Wi-Fi & `ping 8.8.8.8` normal | `http_proxy` masih mengarah ke proxy, tapi `adb reverse` hilang / listener mati | Menu **[4] Diagnosa**, lalu **[1] Connect → [1] Normal** atau `-Action disconnect` |
+| HP "no internet" di app, padahal Wi-Fi & `ping` normal | `http_proxy` masih mengarah ke proxy, tapi `adb reverse` hilang / listener mati | Menu **[4] Diagnosa**, lalu **[1] Connect → [1] Normal** atau `-Action disconnect` |
 | ShortLeaf selalu bikin "No internet" / semua HTTPS gagal | Forwarder `:9090` lama ngendap (CONNECT 200 lalu TLS abort), atau ALPN `http/1.1` + double TLS ditolak app/Play Services | Pakai **[1] Connect → [1] Normal** (recommended). ShortLeaf sekarang auto-restart forwarder lama, tapi tetap hanya fallback |
-| `net::ERR_CERT_VALIDITY_TOO_LONG` / `-213` / WebView error `Unexpected token '{'` | Leaf Burp 365 hari ditolak Chromium 159+ | Baru pakai `-ShortLeaf` (mode [2]) + CA 90 hari (lihat [setup](#setup-pertama-kali-burp-short-ca)) |
+| `net::ERR_CERT_VALIDITY_TOO_LONG` / `-213` / WebView error | Leaf Burp 365 hari ditolak Chromium 159+ | Baru pakai `-ShortLeaf` (mode [2]) + CA 90 hari (lihat [setup](#setup-pertama-kali-burp-short-ca)) |
 | Play Store / download APK stuck 0% saat proxy aktif | Finsky terganggu proxy + captive portal | Matikan proxy sementara: `adb shell settings put global http_proxy :0`, selesai update nyalakan lagi; `captive_portal_mode=0` sudah di-set otomatis oleh `-ShortLeaf` |
 | App tetap TLS error walau CA terpasang | CA hanya di user store / Magisk trustusercerts belum me-mount | Pasang ke `/system/etc/security/cacerts/<hash>.0` (`644`), reboot |
-| `adb reverse` gagal / kosong | Kabel USB data putus, USB debugging authorize, atau adb server restart | `adb devices`, `adb reverse --list`, jalankan connect ulang |
-| `PC :9090 MATI` saat ShortLeaf | Forwarder Python belum jalan / `cryptography` belum ada | `pip install cryptography`, lalu connect ulang (auto-start forwarder) |
+| `adb reverse` gagal / kosong | Kabel USB data putus, USB debugging belum authorize, atau adb server restart | `adb devices`, `adb reverse --list`, jalankan connect ulang |
+| `PC :9090 MATI` saat ShortLeaf | Forwarder Python belum jalan / `cryptography` belum ada | `python -m pip install cryptography`, lalu connect ulang (auto-start forwarder) |
 | `PC :8080 MATI` | Burp belum dibuka atau listener bukan `127.0.0.1:8080` | Buka Burp / sesuaikan `-Port` |
 | Banyak device tapi mode CLI error | `-Serial` belum ditentukan | Pakai menu interaktif (`[7] Ganti device`) atau tambahkan `-Serial <serial>` |
 | Port 9090 sudah dipakai proses lain | Konflik listener | Hentikan proses lama atau ubah `--port` pada `short_leaf_proxy.py` + `adb reverse` |
@@ -321,22 +364,25 @@ Diagnosa otomatis:
 # pilih [4]
 ```
 
-Contoh keluaran saat sehat:
+Contoh keluaran saat sehat (PID ilustrasi, tiap sesi berbeda):
 
 ```
 === DIAGNOSA ===
-  http_proxy  : 127.0.0.1:9090
-  adb reverse : UsbFfs tcp:9090 tcp:9090
-  PC :9090    : LISTEN (PID 24800)
-  PC :8080    : LISTEN (PID 8492)
-  forwarder   : JALAN (PID 24800)
-  Burp (java) : JALAN (PID 8492)
-  system CA   : total=140  ShortCA=True (<hash>.0)
-  IP wlan0    : inet 172.20.10.3/28 ...
+  http_proxy  : 127.0.0.1:8080
+  adb reverse : UsbFfs tcp:8080 tcp:8080
+  PC :9090    : LISTEN (PID <pid-forwarder>)
+  PC :8080    : LISTEN (PID <pid-burp>)
+  forwarder   : MATI
+  Burp (java) : JALAN (PID <pid-burp>)
+  system CA   : total=140  ShortCA=False (generate CA dulu)
+  IP wlan0    : inet <ip-lan>/<prefix> ...
 
 Kesimpulan cepat:
 [*] Proxy, reverse, dan listener PC kelihatan konsisten.
 ```
+
+Kalau memakai ShortLeaf + CA 90 hari, baris `PC :9090` / `forwarder` akan `LISTEN` /
+`JALAN` dan `ShortCA=True (<hash>.0)`.
 
 ---
 
@@ -349,15 +395,19 @@ Kesimpulan cepat:
 - Project Burp (`.burp`), export HTTP history, screenshot dengan token/email/FCM
 - File `.env`, `*.db`, hasil scan, dan artefak runtime lainnya
 
-`.gitignore` di direktori ini sudah men-block `ca-short/` dan `proxy_capture.log`.
+`.gitignore` di direktori ini sudah mem-blok `ca-short/`, `proxy_capture.log`, `*.burp`,
+`*.der`, `*.pem`, `*.key`, `*.crt`, `*.cer`, dan `__pycache__/`.
 Orang yang clone repo harus **generate CA sendiri** dengan `gen_burp_short_ca.py`
 (ini memang praktik yang benar: CA & private key bersifat per-device/per-tester).
 
-Before push, cek cepat:
+Pencatatan traffic di `short_leaf_proxy.py` **MATI by default**; aktifkan hanya untuk
+debug lokal dengan `--capture <path>` atau env `ADB_BURP_CAPTURE=<path>`.
+
+Before push, cek cepat dari folder repo:
 
 ```powershell
 git status --short
-git check-ignore -v tools/mobile/ca-short/server.key.pkcs8.der
+git check-ignore -v ca-short/server.key.pkcs8.der
 ```
 
 ---
@@ -367,6 +417,7 @@ git check-ignore -v tools/mobile/ca-short/server.key.pkcs8.der
 - Chromium root store: batas validitas leaf 200 hari (certificate issued ≥ 2026-03-15),
   100 hari (≥ 2027-03-15), 47 hari (≥ 2029-03-15) → penyebab `-213`.
 - Android `settings put global http_proxy` + `adb reverse` (developer.android.com).
+- Android Platform Tools: <https://developer.android.com/studio/releases/platform-tools>.
 - Burp Suite CA import: *Proxy → Proxy settings → Import / export CA certificate*.
 - `openssl x509 -subject_hash_old -in ca.pem` / implementasi Python di
   `gen_burp_short_ca.py::android_subject_hash()` untuk nama file CA Android.

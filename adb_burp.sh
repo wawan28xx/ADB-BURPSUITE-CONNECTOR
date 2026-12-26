@@ -4,7 +4,7 @@
 # Usage:
 #   ./adb_burp.sh
 #   ./adb_burp.sh --short-leaf -a connect -s <SERIAL>
-#   ./adb_burp.sh --short-leaf -a disconnect -s <SERIAL>
+#   ./adb_burp.sh -a disconnect -s <SERIAL>
 #   ./adb_burp.sh -a status -s <SERIAL>
 #   ./adb_burp.sh -a diagnose -s <SERIAL>
 
@@ -169,11 +169,11 @@ do_connect() {
   warn "HTTPS butuh CA Burp terpasang (http://burp atau menu [5])"
   info "NEXT: buka Burp > Proxy > Intercept OFF, lalu Proxy > HTTP history untuk lihat request."
   info "      Buka aplikasi target di HP sekarang. Kalau request sudah muncul, lanjut uji di Repeater/Intruder sesuai scope."
-  info "SELESAI? Matikan proxy supaya internet HP normal: pilih menu [2], atau ./adb_burp.sh --short-leaf -a disconnect -s $SERIAL"
+  info "SELESAI? Matikan proxy supaya internet HP normal: pilih menu [2], atau ./adb_burp.sh -a disconnect -s $SERIAL"
 }
 
 do_disconnect() {
-  local p="$1" sl="$2" rev removed=()
+  local p="${1:-8080}" rev removed=()
   adb_cmd 1 shell settings put global http_proxy :0
   rev="$(get_reverse)"
   for rp in "$p" 8080 9090; do
@@ -220,10 +220,13 @@ do_diagnose() {
     ok "Proxy device MATI -> internet app seharusnya normal."
   elif [[ "$proxy" == *"127.0.0.1:9090"* && "$rev" != *"tcp:9090"* ]]; then
     err "PENYEBAB: http_proxy aktif tapi adb reverse tcp:9090 HILANG -> app 'no internet'."
-    info "Fix: ./adb_burp.sh --short-leaf -a connect -s $SERIAL"
+    info "Fix: ./adb_burp.sh -a connect -s $SERIAL (Normal), atau --short-leaf kalau butuh -213"
   elif [[ "$proxy" == *"127.0.0.1:9090"* ]] && ! port_open 9090; then
     err "PENYEBAB: forwarder short_leaf_proxy.py (:9090) di PC MATI."
-    info "Fix: ./adb_burp.sh --short-leaf -a connect -s $SERIAL"
+    info "Fix: ./adb_burp.sh -a connect -s $SERIAL (Normal), atau --short-leaf kalau butuh -213"
+  elif [[ "$proxy" == *"127.0.0.1:8080"* && "$rev" != *"tcp:8080"* ]]; then
+    err "PENYEBAB: http_proxy aktif tapi adb reverse tcp:8080 HILANG -> app 'no internet'."
+    info "Fix: ./adb_burp.sh -a connect -s $SERIAL"
   elif [[ "$proxy" == *"127.0.0.1:8080"* ]] && ! port_open 8080; then
     err "PENYEBAB: Burp (:8080) di PC MATI."
     info "Fix: nyalakan Burp, atau ./adb_burp.sh -a disconnect -s $SERIAL"
@@ -304,13 +307,8 @@ menu() {
             LAN_HOST="$old_lan_host"
             ;;
           2)
-            local rev def=8080 p_raw="" p
-            rev="$(get_reverse)"
-            [[ "$rev" == *"tcp:9090"* ]] && def=9090
-            read -rp "Hapus reverse tcp:<port> [$def]: " p_raw || true
-            p="${p_raw:-$def}"
-            [[ "$p" =~ ^[0-9]+$ ]] || { warn "Port tidak valid"; continue; }
-            do_disconnect "$p" "$([[ "$p" -eq 9090 ]] && echo 1 || echo 0)"
+            info "Mematikan proxy device + menghapus adb reverse (8080 & 9090 kalau ada)..."
+            do_disconnect 8080
             ;;
           3) do_status ;;
           4) do_diagnose ;;
@@ -335,7 +333,7 @@ resolve_serial 0 || exit 1
 show_device
 case "$ACTION" in
   connect)    do_connect "$SHORT_LEAF" "$LAN" ;;
-  disconnect) do_disconnect "$PORT" "$SHORT_LEAF" ;;
+  disconnect) do_disconnect "$PORT" ;;
   status)     do_status ;;
   diagnose)   do_diagnose ;;
   cert)       do_cert ;;

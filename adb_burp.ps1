@@ -36,8 +36,9 @@
 .EXAMPLE
     .\adb_burp.ps1                                # menu interaktif
     .\adb_burp.ps1 -Interactive                   # paksa menu interaktif
+    .\adb_burp.ps1 -Action connect -Serial <SERIAL>
+    .\adb_burp.ps1 -Action disconnect -Serial <SERIAL>
     .\adb_burp.ps1 -ShortLeaf -Action connect -Serial <SERIAL>
-    .\adb_burp.ps1 -ShortLeaf -Action disconnect -Serial <SERIAL>
     .\adb_burp.ps1 -Action status -Serial <SERIAL>
     .\adb_burp.ps1 -Action cert -CertPath C:\Burp\cacert.crt
     .\adb_burp.ps1 -Lan -Port 8081 -Serial <SERIAL>
@@ -172,6 +173,8 @@ function Get-ShortCAHash {
 function Invoke-Connect {
     param([string]$S, [int]$P, [switch]$SL, [switch]$UseLan, [string]$HostOverride)
 
+    if ($SL -and $UseLan) { Write-Err 'ShortLeaf tidak bisa digabung dengan LAN; pilih salah satu mode'; return }
+
     if ($SL) {
         $proxyScript = Join-Path $PSScriptRoot 'short_leaf_proxy.py'
         if (-not (Test-Path $proxyScript)) { Write-Err "Forwarder nggak ada: $proxyScript"; return }
@@ -236,11 +239,11 @@ function Invoke-Connect {
     Write-Warn 'Android 7+ cuma percaya user CA kalau app punya networkSecurityConfig trust user / cert dipindah ke system store'
     Write-Info 'NEXT: buka Burp > Proxy > Intercept OFF, lalu Proxy > HTTP history untuk lihat request.'
     Write-Info '      Buka aplikasi target di HP sekarang. Kalau request sudah muncul, lanjut uji di Repeater/Intruder sesuai scope.'
-    Write-Info 'SELESAI? Matikan proxy supaya internet HP normal: pilih menu [2] Disconnect, atau jalankan: .\adb_burp.ps1 -ShortLeaf -Action disconnect'
+    Write-Info 'SELESAI? Matikan proxy supaya internet HP normal: pilih menu [2] Disconnect, atau jalankan: .\adb_burp.ps1 -Action disconnect'
 }
 
 function Invoke-Disconnect {
-    param([string]$S, [int]$P, [switch]$SL)
+    param([string]$S, [int]$P = 8080)
     $null = Invoke-Adb (@('-s', $S) + @('shell', 'settings', 'put', 'global', 'http_proxy', ':0')) -Quiet
     # Hapus hanya reverse yang benar-benar ada (8080 & 9090), jadi nggak muncul
     # "adb.exe: error: listener 'tcp:8080' not found" saat pakai ShortLeaf.
@@ -414,17 +417,8 @@ function Start-InteractiveMenu {
                 Invoke-Connect -S $curSerial -P $p -SL:$sl -UseLan:$lan -HostOverride $hostOverride
             }
             '2' {
-                $rev = Invoke-Adb (@('-s', $curSerial) + @('reverse', '--list')) -Quiet
-                $def = '8080'
-                if ($rev -match 'tcp:9090') { $def = '9090' }
-                elseif ($rev -match 'tcp:8080') { $def = '8080' }
-                Write-Host "  Akan: matikan http_proxy device + hapus adb reverse tcp:<port>." -ForegroundColor DarkGray
-                Write-Host "  (Forwarder short_leaf_proxy.py di PC tidak ikut dimatikan)" -ForegroundColor DarkGray
-                $pRaw = (Read-Host "Hapus reverse tcp:<port> (Enter=$def)").Trim()
-                $p = 0
-                if ($pRaw -and -not [int]::TryParse($pRaw, [ref]$p)) { Write-Warn 'Port nggak valid'; continue }
-                if (-not $pRaw) { $p = [int]$def }
-                Invoke-Disconnect -S $curSerial -P $p -SL:($p -eq 9090)
+                Write-Info 'Mematikan proxy device + menghapus adb reverse (8080 & 9090 kalau ada)...'
+                Invoke-Disconnect -S $curSerial
             }
             '3' { Invoke-Status -S $curSerial }
             '4' { Invoke-Diagnose -S $curSerial }
@@ -456,7 +450,7 @@ $null = Show-DeviceInfo $Serial
 
 switch ($Action) {
     'connect'    { Invoke-Connect -S $Serial -P $Port -SL:$ShortLeaf -UseLan:$Lan -HostOverride $LanHost }
-    'disconnect' { Invoke-Disconnect -S $Serial -P $Port -SL:$ShortLeaf }
+    'disconnect' { Invoke-Disconnect -S $Serial -P $Port }
     'status'     { Invoke-Status -S $Serial }
     'cert'       { Invoke-Cert -S $Serial -C $CertPath }
 }

@@ -13,7 +13,7 @@ OkHttp telemetry (Sentry / Matomo) still succeeds through Burp.
 Burp caps generated per-host leaf validity by the imported CA's expiry, so a
 90-day CA keeps every leaf <= 90 days (safe under current AND 2027 limits).
 
-Outputs (default: tools/mobile/ca-short):
+Outputs (default: ADB BURP MOBILE/ca-short):
   ca.der                 X.509 DER root CA      -> import to Burp
   server.key.pkcs8.der   PKCS#8 DER private key -> import to Burp
   ca.pem                 PEM root CA            -> reference / manual install

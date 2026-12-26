@@ -110,7 +110,24 @@
   <div class="ok"><b>Kenapa Normal default?</b> Satu lapis TLS langsung ke Burp, HTTP/2 &amp; Play Services stabil, tidak ada forwarder tambahan yang bisa menggagalkan CONNECT/TLS hingga Android menandai Wi-Fi <i>"No internet"</i>. Pakai <b>ShortLeaf hanya sebagai fallback</b> kalau muncul <code>net::ERR_CERT_VALIDITY_TOO_LONG (-213)</code>.</div>
 </div>
 
-<h2>2. Pilih mode koneksi</h2>
+<h2>2. Dependensi dari nol (checklist)</h2>
+<div class="card">
+  <p class="muted">Sebelum jalankan connector, siapkan ini. <b>Mode Normal tidak butuh Python</b> — Python + <code>cryptography</code> hanya untuk ShortLeaf / Short CA.</p>
+  <table>
+  <tr><th>Dependensi</th><th>Wajib?</th><th>Cara pasang &amp; cek</th></tr>
+  <tr><td><b>HP Android + kabel USB data</b></td><td>✅</td><td>Kabel pengisi daya murah sering tanpa kabel data. Aktifkan <i>Settings → About phone → Build number ×7</i> → <i>Developer options → USB debugging</i> → Allow saat popup muncul.</td></tr>
+  <tr><td><b>ADB (Android Platform Tools)</b></td><td>✅</td><td>Windows: download <code>platform-tools-latest-windows.zip</code> dari <a href="https://developer.android.com/studio/releases/platform-tools">developer.android.com</a>, extract ke <code>C:\platform-tools</code>, tambah ke PATH. macOS: <code>brew install android-platform-tools</code>. Linux: <code>sudo apt install adb</code>. Cek: <code>adb version</code> &amp; <code>adb devices</code> → <code>device</code>.</td></tr>
+  <tr><td><b>Driver ADB (Windows, kalau perlu)</b></td><td>kalau tidak terdeteksi</td><td>Google USB Driver / Universal ADB Driver; cek <i>Device Manager → Android ADB Interface</i>. <code>unauthorized</code> = Allow popup; <code>offline</code> = cabut-colok + <code>adb kill-server; adb start-server</code>.</td></tr>
+  <tr><td><b>Burp Suite</b> (Community / Pro)</td><td>✅</td><td><a href="https://portswigger.net/burp/communitydownload">portswigger.net/burp</a> → jalankan → <i>Proxy → Proxy settings</i> pastikan <code>127.0.0.1:8080</code> <b>Running</b>, <i>Intercept is off</i>. Tidak ada bypass lisensi.</td></tr>
+  <tr><td><b>CA Burp di HP</b></td><td>untuk HTTPS</td><td>Buka <code>http://burp</code> di browser HP → download CA → rename <code>.der</code> → <code>.crt</code> → install sebagai <i>CA certificate</i>. Android 7+ yang ketat butuh root + Magisk <code>trustusercerts</code>.</td></tr>
+  <tr><td><b>Python 3.8+ &amp; <code>cryptography</code></b></td><td>hanya ShortLeaf / Short CA / <code>.py</code></td><td><code>python -m pip install cryptography</code>; cek <code>python -c "import cryptography"</code>. Centang <i>Add Python to PATH</i> saat install di Windows.</td></tr>
+  <tr><td><b>PowerShell 5.1 / Bash</b></td><td>✅ (built-in)</td><td>Sudah ada di Windows 10/11 &amp; Linux/macOS (Windows juga bisa pakai Git Bash). Tidak perlu install tambahan.</td></tr>
+  </table>
+  <div class="warn"><b>Glosarium cepat:</b> <b>ADB</b> = remote control HP lewat USB; <b><code>adb reverse</code></b> = terowongan HP <code>127.0.0.1:&lt;port&gt;</code> → PC <code>127.0.0.1:&lt;port&gt;</code>; <b><code>http_proxy</code></b> = alamat proxy di Android (<code>:0</code> = mati); <b>CA</b> = sertifikat supaya HP percaya Burp membuka HTTPS; <b>leaf cert</b> = sertifikat sementara per-domain (Normal = 365 hari → kena <code>-213</code>; ShortLeaf = ≤60 hari).</div>
+  <p class="muted">Checklist cepat: <code>adb devices</code> → <code>device</code>, Burp <code>127.0.0.1:8080</code> Running, lalu <code>.\adb_burp.ps1</code>. Detail lengkap ada di <a href="README.md#dependensi-dari-nol-instalasi-lengkap">README.md</a>.</p>
+</div>
+
+<h2>3. Pilih mode koneksi</h2>
 <div class="tabs" id="modeTabs">
   <button class="tab active" data-mode="normal">Normal (recommended)</button>
   <button class="tab" data-mode="short">ShortLeaf (fallback -213)</button>
@@ -136,14 +153,14 @@
     <button class="tab" data-cmd="sh">Bash</button>
   </div>
   <div class="tabpane active" data-cmd="ps"><pre class="cmdline"><button class="copy">copy</button><code>.\adb_burp.ps1 -ShortLeaf -Action connect -Serial &lt;SERIAL&gt;
-# selesai:
-.\adb_burp.ps1 -ShortLeaf -Action disconnect -Serial &lt;SERIAL&gt;</code></pre></div>
+# selesai (disconnect hapus 8080 + 9090, tanpa flag):
+.\adb_burp.ps1 -Action disconnect -Serial &lt;SERIAL&gt;</code></pre></div>
   <div class="tabpane" data-cmd="bat"><pre class="cmdline"><button class="copy">copy</button><code>adb_burp.bat -ShortLeaf -Action connect
-adb_burp.bat -ShortLeaf -Action disconnect</code></pre></div>
+adb_burp.bat -Action disconnect</code></pre></div>
   <div class="tabpane" data-cmd="py"><pre class="cmdline"><button class="copy">copy</button><code>python adb_burp.py --short-leaf -a connect -s &lt;SERIAL&gt;
-python adb_burp.py --short-leaf -a disconnect -s &lt;SERIAL&gt;</code></pre></div>
+python adb_burp.py -a disconnect -s &lt;SERIAL&gt;</code></pre></div>
   <div class="tabpane" data-cmd="sh"><pre class="cmdline"><button class="copy">copy</button><code>./adb_burp.sh --short-leaf -a connect -s &lt;SERIAL&gt;
-./adb_burp.sh --short-leaf -a disconnect -s &lt;SERIAL&gt;</code></pre></div>
+./adb_burp.sh -a disconnect -s &lt;SERIAL&gt;</code></pre></div>
 </div>
 
 <div class="tabpane active" data-mode="normal" data-group="cmd-normal">
@@ -194,7 +211,7 @@ python adb_burp.py -a disconnect -p 8080 -s &lt;SERIAL&gt;</code></pre></div>
   <div class="tabpane" data-cmd="sh"><pre class="cmdline"><button class="copy">copy</button><code>./adb_burp.sh --lan --lan-host 192.168.1.10 -p 8080 -s &lt;SERIAL&gt;</code></pre></div>
 </div>
 
-<h2>3. Cara pakai dari nol (step by step)</h2>
+<h2>4. Cara pakai dari nol (step by step)</h2>
 <ol class="steps">
   <li><b>Siapkan environment</b> USB debugging aktif, <code>adb devices</code> muncul <code>device</code>, Burp jalan di <code>127.0.0.1:8080</code>. (Python 3.8+ &amp; <code>cryptography</code> cuma perlu kalau nanti pakai ShortLeaf.)</li>
   <li><b>Setup Burp Short CA (opsional, cuma kalau nanti butuh ShortLeaf / kena -213)</b>
@@ -213,7 +230,7 @@ python adb_burp.py    # Python
   <li><b>Selesai? Pilih [2] Disconnect</b> → set <code>http_proxy = :0</code> &amp; hapus <code>adb reverse</code>, internet HP balik normal. (<code>short_leaf_proxy.py</code> tetap menganggur di PC, nggak mengganggu.)</li>
 </ol>
 
-<h2>4. Menu interaktif — ringkasan tiap fitur</h2>
+<h2>5. Menu interaktif — ringkasan tiap fitur</h2>
 <div class="grid">
   <div class="mcard"><b>[1] Connect</b><p>3 mode: <b>[1] Normal (recommended)</b>, [2] ShortLeaf (fallback <code>-213</code>, leaf ≤60d), [3] LAN (ke IP PC). Auto-detect device.</p></div>
   <div class="mcard"><b>[2] Disconnect</b><p>Set <code>http_proxy :0</code> + hapus <code>adb reverse</code> <code>8080</code> &amp; <code>9090</code>.</p></div>
@@ -225,7 +242,7 @@ python adb_burp.py    # Python
   <div class="mcard"><b>[0] Keluar</b><p>Tutup menu. Proxy HP tetap seperti terakhir — jangan lupa Disconnect kalau mau normal.</p></div>
 </div>
 
-<h2>5. Pohon diagnosa: "HP gak ada internet padahal Wi-Fi &amp; ping normal"</h2>
+<h2>6. Pohon diagnosa: "HP gak ada internet padahal Wi-Fi &amp; ping normal"</h2>
 <div class="tree">
 <span class="q">Jalankan [4] Diagnosa / <code>-a diagnose</code></span>
  ├─ <span class="y">http_proxy = :0 / kosong</span> → proxy MATI, internet normal ✅
@@ -254,7 +271,7 @@ python adb_burp.py    # Python
 <tr><td>CLI <code>-Action disconnect</code> nggak hapus reverse <code>9090</code></td><td>Sekarang disconnect otomatis hapus reverse <code>8080</code> &amp; <code>9090</code>, tidak perlu flag tambahan</td></tr>
 </table>
 
-<h2>6. Peta flag per versi</h2>
+<h2>7. Peta flag per versi</h2>
 <table>
 <tr><th>Fitur</th><th><code>adb_burp.ps1</code> / <code>.bat</code></th><th><code>adb_burp.py</code></th><th><code>adb_burp.sh</code></th></tr>
 <tr><td>Connect Normal (recommended)</td><td><code>-Action connect</code></td><td><code>-a connect</code></td><td><code>-a connect</code></td></tr>

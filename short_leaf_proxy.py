@@ -18,7 +18,7 @@ Flow:
       --plain HTTP absolute-form--> Burp 127.0.0.1:8080 --> origin
 
 Usage:
-  python tools/mobile/short_leaf_proxy.py --port 9090 --burp 127.0.0.1:8080
+  python short_leaf_proxy.py --port 9090 --burp 127.0.0.1:8080
   adb -s <serial> reverse tcp:9090 tcp:9090
   adb -s <serial> shell settings put global http_proxy 127.0.0.1:9090
 """
