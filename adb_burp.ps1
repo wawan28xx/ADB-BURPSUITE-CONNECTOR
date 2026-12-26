@@ -76,20 +76,33 @@ if (-not $Adb) {
 if (-not (Test-Path $Adb)) { Write-Err "adb nggak ada: $Adb"; exit 1 }
 
 function Invoke-Adb([string[]]$AdbArgs, [switch]$Quiet) {
-    # Native stderr + $ErrorActionPreference='Stop' bikin error non-fatal (mis. reverse belum ada)
-    # dilempar sebagai terminating NativeCommandError. Matikan sementara di sini.
-    $prevEap = $ErrorActionPreference
-    $ErrorActionPreference = 'SilentlyContinue'
-    try {
-        $out = & $Adb @AdbArgs 2>&1
-        $code = $LASTEXITCODE
+    # pakai Process + RedirectStandardError supaya pesan error adb (mis. "device tidak ditemukan")
+    # tetap terbaca di Windows PowerShell 5.1 maupun 7 (2>&1 + SilentlyContinue menyembunyikannya di 5.1)
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $Adb
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    $psi.StandardErrorEncoding = [System.Text.UTF8Encoding]::new($false)
+    $quoted = foreach ($a in $AdbArgs) {
+        if ($a -match '[\s"]') { '"' + ($a -replace '"', '\"') + '"' } else { $a }
     }
-    finally { $ErrorActionPreference = $prevEap }
+    $psi.Arguments = $quoted -join ' '
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $errTask = $proc.StandardError.ReadToEndAsync()
+    $stdout = $proc.StandardOutput.ReadToEnd()
+    $stderr = $errTask.GetAwaiter().GetResult()
+    $proc.WaitForExit()
+    $code = $proc.ExitCode
+    $proc.Dispose()
+    $out = "$stdout$stderr".Trim()
     if ($code -ne 0) {
-        if (-not $Quiet) { Write-Err "adb gagal: adb $($AdbArgs -join ' ') -> $(($out | Out-String).Trim())" }
+        if (-not $Quiet) { Write-Err "adb gagal: adb $($AdbArgs -join ' ') -> $out" }
         return $null
     }
-    return ($out | Out-String).Trim()
+    return $out
 }
 
 function Get-Devices {
