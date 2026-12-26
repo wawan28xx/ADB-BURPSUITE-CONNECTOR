@@ -8,12 +8,14 @@ Hubungkan **Android via USB/ADB** ke **Burp Suite** dengan sekali jalan — mode
 atau CLI, plus **short-leaf TLS forwarder** untuk mengatasi
 `net::ERR_CERT_VALIDITY_TOO_LONG (-213)` pada Android WebView 159+ / Cronet / Play Integrity.
 
+> 📊 **Flow kerja visual + panduan interaktif (HTML):** [workflow.html](workflow.html)
 > 📖 **Referensi mendalam & troubleshooting lengkap:** [ADB_BURP_README.md](ADB_BURP_README.md)
 
 ---
 
 ## Daftar isi
 
+- [Flow kerja visual (HTML)](#flow-kerja-visual-html)
 - [Kenapa pakai ini](#kenapa-pakai-ini)
 - [Versi connector](#versi-connector)
 - [Persyaratan](#persyaratan)
@@ -34,6 +36,15 @@ atau CLI, plus **short-leaf TLS forwarder** untuk mengatasi
 - [Troubleshooting cepat](#troubleshooting-cepat)
 - [Keamanan & GitHub hygiene](#keamanan--github-hygiene)
 - [Legal](#legal)
+
+---
+
+## Flow kerja visual (HTML)
+
+Buka **[workflow.html](workflow.html)** di browser (atau langsung di GitHub / GitHub Pages)
+untuk diagram alur **ShortLeaf / Normal / LAN**, tab perintah PowerShell · CMD · Python · Bash
+dengan tombol *copy*, langkah setup dari nol, ringkasan menu 1–7, dan pohon diagnosa
+"HP gak ada internet". File tunggal, tanpa dependency eksternal.
 
 ---
 
