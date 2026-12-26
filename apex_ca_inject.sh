@@ -122,22 +122,27 @@ unique_mount_ns_pids() {
 
 our_mount_dev() {
   # st_dev tmpfs kita; dipakai supaya cleanup HANYA me-unmount mount milik script ini.
-  # Fallback: kalau state belum ada tapi /data/local/tmp/apex-ca sudah di-mount manual
-  # tmpfs (injeksi versi lama), pakai st_dev-nya supaya tetap bisa dibersihkan.
+  # WAJIB cek mountinfo dulu: setelah reboot file state bisa tertinggal walaupun
+  # tmpfs /data/local/tmp/apex-ca sudah hilang (jangan sampai status bilang aktif).
+  grep -F " $TMP " /proc/self/mountinfo 2>/dev/null | grep -q ' - tmpfs ' || return 1
   if [ -f "$STATE" ]; then
     cat "$STATE"
     return 0
   fi
-  if grep -F " $TMP " /proc/self/mountinfo 2>/dev/null | grep -q ' - tmpfs '; then
-    stat -c %d "$TMP" 2>/dev/null
-    return 0
-  fi
-  return 1
+  # Fallback: tmpfs injeksi versi lama tanpa file state
+  stat -c %d "$TMP" 2>/dev/null
 }
 
 cleanup() {
   local dev p apex_dev
-  dev="$(our_mount_dev)" || { info 'Tidak ada state APEX CA; tidak ada yang di-unmount'; return 0; }
+  if ! dev="$(our_mount_dev)"; then
+    # Bersihkan sisa direktori/state kalau TMP memang tidak ter-mount apa pun
+    if ! grep -F " $TMP " /proc/self/mountinfo 2>/dev/null | grep -q " $TMP "; then
+      rm -rf "$TMP" "$STATE"
+    fi
+    info 'Tidak ada state APEX CA aktif; tidak ada yang di-unmount'
+    return 0
+  fi
   for p in $(unique_mount_ns_pids all); do
     apex_dev="$(nsenter --mount="/proc/$p/ns/mnt" -- stat -c %d "$APEX" 2>/dev/null)" || continue
     if [ "$apex_dev" = "$dev" ]; then
@@ -170,7 +175,12 @@ do_status() {
     printf '  pid=%-6s APEX CA=%s\n' "$p" "$(ca_count_in_ns "$p")"
   done
   if dev="$(our_mount_dev)"; then
-    ok "Injeksi APEX aktif (tmpfs st_dev=$dev)"
+    apex_dev="$(stat -c %d "$APEX" 2>/dev/null)"
+    if [ "$apex_dev" = "$dev" ]; then
+      ok "Injeksi APEX aktif (tmpfs st_dev=$dev)"
+    else
+      warn "State tmpfs ada (st_dev=$dev) tapi APEX belum ter-bind (st_dev=${apex_dev:-?})"
+    fi
   else
     info 'Injeksi APEX belum aktif / sudah dibersihkan'
   fi
