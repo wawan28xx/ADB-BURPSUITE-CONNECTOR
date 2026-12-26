@@ -260,13 +260,16 @@ def connect(adb: str, serial: str, port: int, short_leaf: bool, lan: bool, lan_h
 
 def disconnect(adb: str, serial: str, port: int, short_leaf: bool):
     run_adb(adb, ["shell", "settings", "put", "global", "http_proxy", ":0"], serial, True)
-    run_adb(adb, ["reverse", "--remove", f"tcp:{port}"], serial, True)
-    for rp in (8080, 9090):
-        if rp != port:
+    rev = get_reverse(adb, serial)
+    removed = []
+    for rp in (port, 8080, 9090):
+        if rp in removed:
+            continue
+        if rev and f"tcp:{rp}" in rev:
             run_adb(adb, ["reverse", "--remove", f"tcp:{rp}"], serial, True)
-    if short_leaf:
-        run_adb(adb, ["reverse", "--remove", "tcp:9090"], serial, True)
-    ok(f"Proxy dimatikan (http_proxy='{get_proxy(adb, serial)}'), reverse tcp:{port} dihapus")
+            removed.append(rp)
+    rev_info = ", ".join(f"tcp:{rp}" for rp in removed) + " dihapus" if removed else "reverse sudah bersih"
+    ok(f"Proxy dimatikan (http_proxy='{get_proxy(adb, serial)}'), {rev_info}")
 
 
 def status(adb: str, serial: str):

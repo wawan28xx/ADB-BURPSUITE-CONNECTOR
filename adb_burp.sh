@@ -173,12 +173,19 @@ do_connect() {
 }
 
 do_disconnect() {
-  local p="$1" sl="$2"
+  local p="$1" sl="$2" rev removed=()
   adb_cmd 1 shell settings put global http_proxy :0
-  adb_cmd 1 reverse --remove "tcp:$p"
-  for rp in 8080 9090; do [[ "$rp" -ne "$p" ]] && adb_cmd 1 reverse --remove "tcp:$rp"; done
-  [[ "$sl" -eq 1 ]] && adb_cmd 1 reverse --remove tcp:9090
-  ok "Proxy dimatikan (http_proxy='$(get_proxy)'), reverse tcp:$p dihapus"
+  rev="$(get_reverse)"
+  for rp in "$p" 8080 9090; do
+    [[ " ${removed[*]} " == *" $rp "* ]] && continue
+    if [[ "$rev" == *"tcp:$rp"* ]]; then
+      adb_cmd 1 reverse --remove "tcp:$rp"
+      removed+=("$rp")
+    fi
+  done
+  local info="reverse sudah bersih"
+  [[ ${#removed[@]} -gt 0 ]] && info="$(printf 'tcp:%s ' "${removed[@]}")dihapus"
+  ok "Proxy dimatikan (http_proxy='$(get_proxy)'), $info"
 }
 
 do_status() {

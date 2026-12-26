@@ -75,9 +75,17 @@ if (-not $Adb) {
 if (-not (Test-Path $Adb)) { Write-Err "adb nggak ada: $Adb"; exit 1 }
 
 function Invoke-Adb([string[]]$AdbArgs, [switch]$Quiet) {
-    $out = & $Adb @AdbArgs 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        if (-not $Quiet) { Write-Err "adb gagal: adb $($AdbArgs -join ' ') -> $out" }
+    # Native stderr + $ErrorActionPreference='Stop' bikin error non-fatal (mis. reverse belum ada)
+    # dilempar sebagai terminating NativeCommandError. Matikan sementara di sini.
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'SilentlyContinue'
+    try {
+        $out = & $Adb @AdbArgs 2>&1
+        $code = $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $prevEap }
+    if ($code -ne 0) {
+        if (-not $Quiet) { Write-Err "adb gagal: adb $($AdbArgs -join ' ') -> $(($out | Out-String).Trim())" }
         return $null
     }
     return ($out | Out-String).Trim()
@@ -234,14 +242,19 @@ function Invoke-Connect {
 function Invoke-Disconnect {
     param([string]$S, [int]$P, [switch]$SL)
     $null = Invoke-Adb (@('-s', $S) + @('shell', 'settings', 'put', 'global', 'http_proxy', ':0')) -Quiet
-    $null = Invoke-Adb (@('-s', $S) + @('reverse', '--remove', "tcp:$P")) -Quiet
-    # Bersihkan juga reverse dari mode lain biar nggak ngendap
-    foreach ($rp in (@(8080, 9090) | Where-Object { $_ -ne $P })) {
-        $null = Invoke-Adb (@('-s', $S) + @('reverse', '--remove', "tcp:$rp")) -Quiet
+    # Hapus hanya reverse yang benar-benar ada (8080 & 9090), jadi nggak muncul
+    # "adb.exe: error: listener 'tcp:8080' not found" saat pakai ShortLeaf.
+    $rev = Invoke-Adb (@('-s', $S) + @('reverse', '--list')) -Quiet
+    $removed = @()
+    foreach ($rp in (@($P, 8080, 9090) | Select-Object -Unique)) {
+        if ($rev -match "tcp:$rp\b") {
+            $null = Invoke-Adb (@('-s', $S) + @('reverse', '--remove', "tcp:$rp")) -Quiet
+            $removed += "tcp:$rp"
+        }
     }
-    if ($SL) { $null = Invoke-Adb (@('-s', $S) + @('reverse', '--remove', 'tcp:9090')) -Quiet }
     $check = Invoke-Adb (@('-s', $S) + @('shell', 'settings', 'get', 'global', 'http_proxy'))
-    Write-Ok "Proxy dimatikan (http_proxy='$check'), reverse tcp:$P dihapus"
+    $revInfo = if ($removed.Count) { ($removed -join ', ') + ' dihapus' } else { 'reverse sudah bersih' }
+    Write-Ok "Proxy dimatikan (http_proxy='$check'), $revInfo"
     Write-Info 'Catatan: proses short_leaf_proxy.py di PC tetap jalan (tidak mengganggu internet HP).'
 }
 
