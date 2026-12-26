@@ -61,6 +61,7 @@ echo   [4] Diagnosa cepat
 echo   [5] Install CA cert
 echo   [6] Generate / install Burp Short CA (root)
 echo   [7] Ganti Serial device
+echo   [8] APEX CA inject (Android 14 / -202 / Knox-safe, tanpa reboot)
 echo   [0] Keluar
 echo.
 set "C=1"
@@ -90,6 +91,7 @@ if "%C%"=="3" goto Status
 if "%C%"=="4" goto Diagnose
 if "%C%"=="5" goto Cert
 if "%C%"=="6" goto ShortCA
+if "%C%"=="8" goto ApexCA
 echo [!] Menu '%C%' tidak dikenal
 pause
 goto Menu
@@ -163,6 +165,55 @@ set "DAYS=90"
 set /p "DAYS=Masa berlaku CA (hari) [90]: "
 if not defined DAYS set "DAYS=90"
 python "%HERE%gen_burp_short_ca.py" --days %DAYS% --install --serial %SERIAL%
+echo.
+pause
+goto Menu
+
+:ApexCA
+echo.
+echo -- APEX CA (Android 14 / -202 / Knox-safe, tanpa reboot) --
+echo   [1] Inject (core: init + zygote, recommended)
+echo   [2] Inject ALL (semua mount namespace)
+echo   [3] Status
+echo   [4] Cleanup (lepas bind-mount APEX)
+echo   [5] Cleanup + hapus user CA
+set "OP=1"
+set /p "OP=Pilih [1-5, Enter=1]: "
+if not defined OP set "OP=1"
+if "%OP%"=="1" goto ApexInjectCore
+if "%OP%"=="2" goto ApexInjectAll
+if "%OP%"=="3" goto ApexStatus
+if "%OP%"=="4" goto ApexCleanup
+if "%OP%"=="5" goto ApexCleanupUser
+echo [!] Pilihan '%OP%' tidak dikenal
+goto ApexDone
+
+:ApexInjectCore
+set "FS="
+set /p "FS=Force-stop package setelah inject, pisah koma (Enter = tidak): "
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PS1%" -Action apex-ca -ApexAction inject -ApexScope core -ApexForceStop "%FS%" -Serial %SERIAL%
+goto ApexDone
+
+:ApexInjectAll
+set "FS="
+set /p "FS=Force-stop package setelah inject, pisah koma (Enter = tidak): "
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PS1%" -Action apex-ca -ApexAction inject -ApexScope all -ApexForceStop "%FS%" -Serial %SERIAL%
+goto ApexDone
+
+:ApexStatus
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PS1%" -Action apex-ca -ApexAction status -Serial %SERIAL%
+goto ApexDone
+
+:ApexCleanup
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PS1%" -Action apex-ca -ApexAction cleanup -Serial %SERIAL%
+goto ApexDone
+
+:ApexCleanupUser
+set "UC="
+set /p "UC=Hash user CA ^<8hex^>.0 yang mau dihapus (Enter = tidak hapus): "
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PS1%" -Action apex-ca -ApexAction cleanup -ApexRemoveUserCa "%UC%" -Serial %SERIAL%
+
+:ApexDone
 echo.
 pause
 goto Menu

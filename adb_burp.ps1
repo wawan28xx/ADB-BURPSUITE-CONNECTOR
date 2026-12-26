@@ -13,9 +13,23 @@
     (127.0.0.1:9090 -> Burp 8080) dengan leaf cert <=60 hari, hanya kalau Normal
     kena net::ERR_CERT_VALIDITY_TOO_LONG / -213 pada WebView 159+ / Cronet.
 
+    -Action apex-ca: inject CA Burp ke APEX Conscrypt (/apex/com.android.conscrypt/cacerts)
+    + user CA store lewat tmpfs di namespace init/zygote — tanpa reboot & tanpa boot script
+    (Knox / Magisk Kitsune safe), untuk mengatasi -202 ERR_CERT_AUTHORITY_INVALID pada Android 14.
+
     Mode -Lan: set proxy langsung ke IP LAN PC (Burp harus bind All interfaces).
 .PARAMETER Action
-    connect (default) | disconnect | status | cert
+    connect (default) | disconnect | status | cert | apex-ca
+.PARAMETER ApexAction
+    inject (default) | status | cleanup (khusus -Action apex-ca)
+.PARAMETER ApexScope
+    core = init + zygote/zygote64 (default) | all = semua mount namespace
+.PARAMETER ApexCa
+    Path file <hash>.0 (default: ca-short/<hash>.0)
+.PARAMETER ApexForceStop
+    Package yang di-force-stop setelah inject, pisah koma (mis. com.pinterest,com.android.chrome)
+.PARAMETER ApexRemoveUserCa
+    Hash <8hex>.0 yang dihapus dari user CA store saat cleanup
 .PARAMETER Interactive
     Paksa buka menu interaktif (biarpun ada parameter lain sebagai default).
 .PARAMETER Serial
@@ -41,13 +55,16 @@
     .\adb_burp.ps1 -ShortLeaf -Action connect -Serial <SERIAL>
     .\adb_burp.ps1 -Action status -Serial <SERIAL>
     .\adb_burp.ps1 -Action cert -CertPath C:\Burp\cacert.crt
+    .\adb_burp.ps1 -Action apex-ca -Serial <SERIAL>
+    .\adb_burp.ps1 -Action apex-ca -ApexAction status -Serial <SERIAL>
+    .\adb_burp.ps1 -Action apex-ca -ApexAction cleanup -Serial <SERIAL>
     .\adb_burp.ps1 -Lan -Port 8081 -Serial <SERIAL>
 .NOTES
     Dokumentasi lengkap: ADB_BURP_README.md (direktori yang sama).
     Hanya gunakan pada perangkat & akun milik sendiri / dengan izin tertulis.
 #>
 param(
-    [ValidateSet('connect', 'disconnect', 'status', 'cert')]
+    [ValidateSet('connect', 'disconnect', 'status', 'cert', 'apex-ca')]
     [string]$Action = 'connect',
     [switch]$Interactive,
     [string]$Serial = '',
@@ -56,7 +73,14 @@ param(
     [switch]$ShortLeaf,
     [string]$LanHost = '',
     [string]$CertPath = '',
-    [string]$Adb = ''
+    [string]$Adb = '',
+    [ValidateSet('inject', 'status', 'cleanup')]
+    [string]$ApexAction = 'inject',
+    [ValidateSet('core', 'all')]
+    [string]$ApexScope = 'core',
+    [string]$ApexCa = '',
+    [string]$ApexForceStop = '',
+    [string]$ApexRemoveUserCa = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -175,10 +199,16 @@ function Get-LanIPv4 {
     return @($ips | Select-Object -ExpandProperty IPAddress)
 }
 
-function Get-ShortCAHash {
+function Get-ShortCAFile {
     $f = Get-ChildItem (Join-Path $PSScriptRoot 'ca-short') -Filter '*.0' -ErrorAction SilentlyContinue |
-        Select-Object -First 1
-    if ($f) { return $f.BaseName }
+        Where-Object { $_.BaseName -match '^[0-9a-f]{8}$' } | Select-Object -First 1
+    if ($f) { return $f.FullName }
+    return ''
+}
+
+function Get-ShortCAHash {
+    $f = Get-ShortCAFile
+    if ($f) { return [IO.Path]::GetFileNameWithoutExtension($f) }
     return ''
 }
 
@@ -325,12 +355,20 @@ function Invoke-Diagnose {
     Write-Host "  Burp (java) : $(if ($burp) { 'JALAN (PID ' + ($burp.Id -join ',') + ')' } else { 'MATI' })"
 
     $cas = Invoke-Adb (@('-s', $S) + @('shell', 'su', '-c', 'ls /system/etc/security/cacerts/')) -Quiet
+    $apexCas = Invoke-Adb (@('-s', $S) + @('shell', 'su', '-c', 'ls /apex/com.android.conscrypt/cacerts/')) -Quiet
+    $userCas = Invoke-Adb (@('-s', $S) + @('shell', 'su', '-c', 'ls /data/misc/user/0/cacerts-added/')) -Quiet
     $caHash = Get-ShortCAHash
     if ($cas) {
         $hashes = @($cas -split "`r?`n" | Where-Object { $_ -match '^[0-9a-f]{8}\.0$' })
         $hasShort = if ($caHash) { $hashes -contains "$caHash.0" } else { $false }
         $label = if ($caHash) { "ShortCA=$hasShort ($caHash.0)" } else { 'ShortCA=(generate CA dulu)' }
         Write-Host "  system CA   : total=$($hashes.Count)  $label"
+    }
+    if ($apexCas) {
+        $apexHashes = @($apexCas -split "`r?`n" | Where-Object { $_ -match '^[0-9a-f]{8}\.0$' })
+        $apexShort = if ($caHash) { $apexHashes -contains "$caHash.0" } else { $false }
+        $userShort = if ($caHash -and $userCas) { ($userCas -split "`r?`n") -contains "$caHash.0" } else { $false }
+        Write-Host "  APEX CA     : total=$($apexHashes.Count)  ShortCA=$apexShort  userCA=$userShort  (Android 14 / -202)"
     }
 
     $ipRaw = Invoke-Adb (@('-s', $S) + @('shell', 'ip', 'addr', 'show', 'wlan0')) -Quiet
@@ -358,6 +396,10 @@ function Invoke-Diagnose {
         Write-Err 'PENYEBAB: Burp (:8080) di PC MATI.'
         Write-Info "Fix: nyalakan Burp, atau matikan proxy: .\adb_burp.ps1 -Action disconnect -Serial $S"
     }
+    elseif ($caHash -and $apexCas -and (($apexCas -split "`r?`n") -notcontains "$caHash.0" -or -not $userCas -or ($userCas -split "`r?`n") -notcontains "$caHash.0")) {
+        Write-Warn 'PENYEBAB: CA Burp belum ada di APEX Conscrypt atau user CA store -> -202 ERR_CERT_AUTHORITY_INVALID'
+        Write-Info "Fix: .\adb_burp.ps1 -Action apex-ca -Serial $S  (tanpa reboot, Knox-safe)"
+    }
     else {
         Write-Info 'Proxy, reverse, dan listener PC kelihatan konsisten. Kalau masih gagal: cek CA / Burp TLS errors.'
     }
@@ -378,6 +420,58 @@ function Invoke-ShortCA {
     Write-Warn 'Import ca.der + server.key.pkcs8.der ke Burp, restart Burp, reboot device, lalu connect ulang.'
 }
 
+function Invoke-ConscryptCA {
+    param(
+        [string]$S, [string]$Op = 'inject', [string]$Scope = 'core',
+        [string]$Ca = '', [string]$ForceStop = '', [string]$RemoveUserCa = ''
+    )
+    $script = Join-Path $PSScriptRoot 'apex_ca_inject.sh'
+    if (-not (Test-Path $script)) { Write-Err "Script nggak ada: $script"; return }
+    $remote = '/data/local/tmp/apex_ca_inject.sh'
+    if ($null -eq (Invoke-Adb (@('-s', $S, 'push', $script, $remote)))) { return }
+    if ($null -eq (Invoke-Adb (@('-s', $S, 'shell', 'su', '-c', "chmod 700 $remote")))) {
+        Write-Err 'su -c gagal (butuh root / Magisk)'
+        return
+    }
+
+    if ($Op -eq 'status') {
+        $out = Invoke-Adb (@('-s', $S, 'shell', 'su', '-c', "sh $remote status"))
+        if ($out) { Write-Host $out }
+        return
+    }
+    if ($Op -eq 'cleanup') {
+        $extra = ''
+        if ($RemoveUserCa) {
+            if ($RemoveUserCa -notmatch '^[0-9a-f]{8}\.0$') { Write-Err 'Hash user CA harus <8hex>.0'; return }
+            $extra = " --remove-user-ca $RemoveUserCa"
+        }
+        $out = Invoke-Adb (@('-s', $S, 'shell', 'su', '-c', "sh $remote cleanup$extra"))
+        if ($out) { Write-Host $out }
+        $null = Invoke-Adb (@('-s', $S, 'shell', 'su', '-c', "rm -f $remote")) -Quiet
+        return
+    }
+
+    # inject
+    $caFile = if ($Ca) { $Ca } else { Get-ShortCAFile }
+    if (-not $caFile -or -not (Test-Path $caFile)) {
+        Write-Err 'CA <hash>.0 nggak ada. Generate dulu: python .\gen_burp_short_ca.py --days 90'
+        return
+    }
+    $hashFile = [IO.Path]::GetFileName($caFile)
+    if ($hashFile -notmatch '^[0-9a-f]{8}\.0$') { Write-Err "Nama file CA harus <8hex>.0: $hashFile"; return }
+    $remoteCa = "/data/local/tmp/$hashFile"
+    if ($null -eq (Invoke-Adb (@('-s', $S, 'push', $caFile, $remoteCa)))) { return }
+    $out = Invoke-Adb (@('-s', $S, 'shell', 'su', '-c', "sh $remote inject $remoteCa $Scope"))
+    $null = Invoke-Adb (@('-s', $S, 'shell', 'su', '-c', "rm -f $remoteCa")) -Quiet
+    if ($out) { Write-Host $out }
+    foreach ($pkg in ($ForceStop -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^[A-Za-z0-9_.:-]+$' })) {
+        $null = Invoke-Adb (@('-s', $S, 'shell', 'am', 'force-stop', $pkg)) -Quiet
+        Write-Info "am force-stop $pkg"
+    }
+    Write-Warn 'Tanpa reboot & tanpa boot script. Kalau HP di-reboot penuh, jalankan inject ulang.'
+    Write-Warn 'Masih -202? coba -ApexScope all. Berubah ke -213? itu leaf 365 hari -> ShortLeaf ([1] -> [2]).'
+}
+
 # --- menu interaktif ---
 function Start-InteractiveMenu {
     $curSerial = $Serial
@@ -394,6 +488,7 @@ function Start-InteractiveMenu {
         Write-Host '  [5] Install CA cert (push + buka dialog)'
         Write-Host '  [6] Generate / install Burp Short CA (root)'
         Write-Host '  [7] Ganti / pilih device'
+        Write-Host '  [8] APEX CA inject (Android 14 / -202 / Knox-safe, tanpa reboot)'
         Write-Host '  [0] Keluar'
         $choice = (Read-Host "`nPilih menu [1]").Trim()
         if ($choice -eq '0' -or $choice -eq 'q' -or $choice -eq 'exit') { break }
@@ -444,6 +539,33 @@ function Start-InteractiveMenu {
                 $newSerial = Resolve-Serial -AllowPrompt
                 if ($newSerial) { $curSerial = $newSerial; $null = Show-DeviceInfo $curSerial }
             }
+            '8' {
+                Write-Host "`n-- APEX CA (Android 14 / -202 / Knox-safe, tanpa reboot) --" -ForegroundColor Cyan
+                Write-Host '  [1] Inject (core: init + zygote, recommended)'
+                Write-Host '  [2] Inject ALL (semua mount namespace)'
+                Write-Host '  [3] Status'
+                Write-Host '  [4] Cleanup (lepas bind-mount APEX)'
+                Write-Host '  [5] Cleanup + hapus user CA'
+                $op = (Read-Host 'Pilih [1-5, Enter=1]').Trim()
+                if (-not $op) { $op = '1' }
+                switch ($op) {
+                    '1' {
+                        $fs = (Read-Host 'Force-stop package setelah inject, pisah koma (Enter = tidak)').Trim()
+                        Invoke-ConscryptCA -S $curSerial -Op inject -Scope core -ForceStop $fs
+                    }
+                    '2' {
+                        $fs = (Read-Host 'Force-stop package setelah inject, pisah koma (Enter = tidak)').Trim()
+                        Invoke-ConscryptCA -S $curSerial -Op inject -Scope all -ForceStop $fs
+                    }
+                    '3' { Invoke-ConscryptCA -S $curSerial -Op status }
+                    '4' { Invoke-ConscryptCA -S $curSerial -Op cleanup }
+                    '5' {
+                        $h = (Read-Host 'Hash user CA <8hex>.0 yang mau dihapus (Enter = tidak hapus)').Trim()
+                        Invoke-ConscryptCA -S $curSerial -Op cleanup -RemoveUserCa $h
+                    }
+                    default { Write-Warn "Pilihan '$op' nggak dikenal" }
+                }
+            }
             default { Write-Warn "Menu '$choice' nggak dikenal" }
         }
     }
@@ -466,4 +588,8 @@ switch ($Action) {
     'disconnect' { Invoke-Disconnect -S $Serial -P $Port }
     'status'     { Invoke-Status -S $Serial }
     'cert'       { Invoke-Cert -S $Serial -C $CertPath }
+    'apex-ca'    {
+        Invoke-ConscryptCA -S $Serial -Op $ApexAction -Scope $ApexScope -Ca $ApexCa `
+            -ForceStop $ApexForceStop -RemoveUserCa $ApexRemoveUserCa
+    }
 }

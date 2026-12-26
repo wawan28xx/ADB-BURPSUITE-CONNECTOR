@@ -7,6 +7,9 @@
 #   ./adb_burp.sh -a disconnect -s <SERIAL>
 #   ./adb_burp.sh -a status -s <SERIAL>
 #   ./adb_burp.sh -a diagnose -s <SERIAL>
+#   ./adb_burp.sh -a apex-ca -s <SERIAL>
+#   ./adb_burp.sh -a apex-ca --apex-action status -s <SERIAL>
+#   ./adb_burp.sh -a apex-ca --apex-action cleanup -s <SERIAL>
 
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,6 +22,11 @@ LAN=0
 LAN_HOST=""
 CERT_PATH=""
 INTERACTIVE=0
+APEX_ACTION="inject"
+APEX_SCOPE="core"
+APEX_CA=""
+APEX_FORCE_STOP=""
+APEX_REMOVE_USER_CA=""
 
 C='\033[36m'; G='\033[32m'; Y='\033[33m'; R='\033[31m'; D='\033[90m'; N='\033[0m'
 info() { printf "${C}[*]${N} %s\n" "$*"; }
@@ -36,8 +44,13 @@ while [[ $# -gt 0 ]]; do
     --lan-host)        LAN_HOST="$2"; shift 2 ;;
     --cert-path)       CERT_PATH="$2"; shift 2 ;;
     --adb)             ADB="$2"; shift 2 ;;
+    --apex-action)     APEX_ACTION="$2"; shift 2 ;;
+    --apex-scope)      APEX_SCOPE="$2"; shift 2 ;;
+    --apex-ca)         APEX_CA="$2"; shift 2 ;;
+    --apex-force-stop) APEX_FORCE_STOP="$2"; shift 2 ;;
+    --apex-remove-user-ca) APEX_REMOVE_USER_CA="$2"; shift 2 ;;
     -i|--interactive)  INTERACTIVE=1; shift ;;
-    -h|--help)         sed -n '2,11p' "$0"; exit 0 ;;
+    -h|--help)         sed -n '2,15p' "$0"; exit 0 ;;
     *)                 err "Argumen tidak dikenal: $1"; exit 1 ;;
   esac
 done
@@ -108,9 +121,13 @@ stop_stale_forwarder() {
   fi
   sleep 0.5
 }
+get_short_ca_file() {
+  find "$HERE/ca-short" -maxdepth 1 -name '*.0' -print 2>/dev/null |
+    grep -E '/[0-9a-f]{8}\.0$' | head -n1 || true
+}
+
 get_short_ca_hash() {
-  local f
-  f="$(find "$HERE/ca-short" -maxdepth 1 -name '*.0' -print -quit 2>/dev/null)"
+  local f; f="$(get_short_ca_file)"
   [[ -n "$f" ]] && basename "$f" .0 || true
 }
 port_open() {
@@ -195,7 +212,7 @@ do_status() {
 }
 
 do_diagnose() {
-  local proxy rev cas
+  local proxy rev cas apex_cas user_cas
   proxy="$(get_proxy)"; rev="$(get_reverse | tr '\n' ';')"
   echo -e "\n=== DIAGNOSA ==="
   printf "  ${D}http_proxy${N}  : %s\n" "$proxy"
@@ -203,6 +220,8 @@ do_diagnose() {
   printf "  ${D}PC :9090${N}    : %s\n" "$(port_open 9090 && echo LISTEN || echo MATI)"
   printf "  ${D}PC :8080${N}    : %s\n" "$(port_open 8080 && echo LISTEN || echo MATI)"
   cas="$(adb_cmd 1 shell su -c 'ls /system/etc/security/cacerts/' || true)"
+  apex_cas="$(adb_cmd 1 shell su -c 'ls /apex/com.android.conscrypt/cacerts/' || true)"
+  user_cas="$(adb_cmd 1 shell su -c 'ls /data/misc/user/0/cacerts-added/' || true)"
   local ca_hash total
   ca_hash="$(get_short_ca_hash)"
   total="$(echo "$cas" | grep -cxE '[0-9a-f]{8}\.0' || true)"
@@ -212,6 +231,14 @@ do_diagnose() {
     printf "  ${D}system CA${N}   : total=%s  ShortCA=%s (%s.0)\n" "$total" "$shortca" "$ca_hash"
   else
     printf "  ${D}system CA${N}   : total=%s  ShortCA=(generate CA dulu)\n" "$total"
+  fi
+  if [[ -n "$apex_cas" ]]; then
+    local apex_total apex_short user_short=0
+    apex_total="$(echo "$apex_cas" | grep -cxE '[0-9a-f]{8}\.0' || true)"
+    apex_short=0
+    [[ -n "$ca_hash" ]] && echo "$apex_cas" | grep -qx "${ca_hash}.0" && apex_short=1
+    [[ -n "$ca_hash" ]] && echo "$user_cas" | grep -qx "${ca_hash}.0" && user_short=1
+    printf "  ${D}APEX CA${N}     : total=%s  ShortCA=%s  userCA=%s  (Android 14 / -202)\n" "$apex_total" "$apex_short" "$user_short"
   fi
   printf "  ${D}IP wlan0${N}    : %s\n" "$(adb_cmd 1 shell ip addr show wlan0 | grep -m1 'inet ' | xargs)"
 
@@ -230,6 +257,9 @@ do_diagnose() {
   elif [[ "$proxy" == *"127.0.0.1:8080"* ]] && ! port_open 8080; then
     err "PENYEBAB: Burp (:8080) di PC MATI."
     info "Fix: nyalakan Burp, atau ./adb_burp.sh -a disconnect -s $SERIAL"
+  elif [[ -n "$ca_hash" && -n "$apex_cas" ]] && (! echo "$apex_cas" | grep -qx "${ca_hash}.0" || ! echo "$user_cas" | grep -qx "${ca_hash}.0"); then
+    err "PENYEBAB: CA Burp belum ada di APEX Conscrypt / user CA store -> -202 ERR_CERT_AUTHORITY_INVALID"
+    info "Fix: ./adb_burp.sh -a apex-ca -s $SERIAL  (tanpa reboot, Knox-safe)"
   else
     info "Proxy, reverse, dan listener PC kelihatan konsisten."
   fi
@@ -261,6 +291,47 @@ do_short_ca() {
   warn "Import ca.der + server.key.pkcs8.der ke Burp, restart Burp, reboot device, lalu connect ulang."
 }
 
+do_apex_ca() {
+  local op="${1:-$APEX_ACTION}" scope="${2:-$APEX_SCOPE}" ca_arg="${3:-$APEX_CA}" fs="${4:-$APEX_FORCE_STOP}" rm_uc="${5:-$APEX_REMOVE_USER_CA}"
+  local script="$HERE/apex_ca_inject.sh" remote='/data/local/tmp/apex_ca_inject.sh'
+  [[ -f "$script" ]] || { err "Script tidak ada: $script"; return; }
+  adb_cmd 0 push "$script" "$remote" >/dev/null || { err "Gagal push script"; return; }
+  adb_cmd 1 shell su -c "chmod 700 $remote" >/dev/null || { err "su -c gagal (butuh root / Magisk)"; return; }
+
+  if [[ "$op" == "status" ]]; then
+    adb_cmd 1 shell su -c "sh $remote status"
+    return
+  fi
+  if [[ "$op" == "cleanup" ]]; then
+    local extra=""
+    if [[ -n "$rm_uc" ]]; then
+      [[ "$rm_uc" =~ ^[0-9a-f]{8}\.0$ ]] || { err "Hash user CA harus <8hex>.0"; return; }
+      extra=" --remove-user-ca $rm_uc"
+    fi
+    adb_cmd 1 shell su -c "sh $remote cleanup$extra"
+    adb_cmd 1 shell su -c "rm -f $remote" >/dev/null
+    return
+  fi
+
+  local ca_file="$ca_arg"
+  [[ -z "$ca_file" ]] && ca_file="$(get_short_ca_file)"
+  [[ -f "$ca_file" ]] || { err "CA <hash>.0 tidak ada. Generate dulu: python3 gen_burp_short_ca.py --days 90"; return; }
+  local ca_name; ca_name="$(basename "$ca_file")"
+  [[ "$ca_name" =~ ^[0-9a-f]{8}\.0$ ]] || { err "Nama file CA harus <8hex>.0: $ca_name"; return; }
+  local remote_ca="/data/local/tmp/$ca_name"
+  adb_cmd 0 push "$ca_file" "$remote_ca" >/dev/null || return
+  adb_cmd 1 shell su -c "sh $remote inject $remote_ca $scope"
+  adb_cmd 1 shell su -c "rm -f $remote_ca" >/dev/null
+  local pkg
+  for pkg in ${fs//,/ }; do
+    [[ "$pkg" =~ ^[A-Za-z0-9_.:-]+$ ]] || continue
+    adb_cmd 1 shell am force-stop "$pkg" >/dev/null
+    info "am force-stop $pkg"
+  done
+  warn "TANPA reboot & TANPA boot script. Kalau HP di-reboot penuh, jalankan inject ulang."
+  warn "Masih -202? coba --apex-scope all. Berubah ke -213? itu leaf 365 hari -> ShortLeaf."
+}
+
 menu() {
   while true; do
     echo -e "\n========================================"
@@ -274,6 +345,7 @@ menu() {
     echo "  [5] Install CA cert"
     echo "  [6] Generate / install Burp Short CA (root)"
     echo "  [7] Ganti / pilih device"
+    echo "  [8] APEX CA inject (Android 14 / -202 / Knox-safe, tanpa reboot)"
     echo "  [0] Keluar"
     local c="1"; read -rp $'\nPilih menu [1]: ' c || true; c="${c:-1}"
     case "$c" in
@@ -317,6 +389,29 @@ menu() {
             local old_cp="$CERT_PATH"; CERT_PATH="$cp"; do_cert; CERT_PATH="$old_cp"
             ;;
           6) do_short_ca ;;
+          8)
+            echo -e "\n${C}-- APEX CA (Android 14 / -202 / Knox-safe, tanpa reboot) --${N}"
+            echo "  [1] Inject (core: init + zygote, recommended)"
+            echo "  [2] Inject ALL (semua mount namespace)"
+            echo "  [3] Status"
+            echo "  [4] Cleanup (lepas bind-mount APEX)"
+            echo "  [5] Cleanup + hapus user CA"
+            local op="1"; read -rp "Pilih [1-5, Enter=1]: " op || true; op="${op:-1}"
+            case "$op" in
+              1|2)
+                local sc="core"; [[ "$op" == "2" ]] && sc="all"
+                local fsp=""; read -rp "Force-stop package setelah inject, pisah koma (Enter = tidak): " fsp || true
+                do_apex_ca inject "$sc" "" "$fsp" ""
+                ;;
+              3) do_apex_ca status "" "" "" "" ;;
+              4) do_apex_ca cleanup "" "" "" "" ;;
+              5)
+                local uc=""; read -rp "Hash user CA <8hex>.0 yang mau dihapus (Enter = tidak hapus): " uc || true
+                do_apex_ca cleanup "" "" "" "$uc"
+                ;;
+              *) warn "Pilihan '$op' tidak dikenal" ;;
+            esac
+            ;;
           *) warn "Menu '$c' tidak dikenal" ;;
         esac
         ;;
@@ -337,4 +432,5 @@ case "$ACTION" in
   status)     do_status ;;
   diagnose)   do_diagnose ;;
   cert)       do_cert ;;
+  apex-ca)    do_apex_ca "$APEX_ACTION" "$APEX_SCOPE" "$APEX_CA" "$APEX_FORCE_STOP" "$APEX_REMOVE_USER_CA" ;;
 esac

@@ -284,6 +284,7 @@
     <div class="side-box">
       <b><span class="dot"></span>Default: Normal (:8080)</b>
       ShortLeaf (:9090) hanya fallback kalau kena <code>-213</code>.
+      <code>-202</code> di Android 14 / Samsung → menu <code>[8] APEX CA inject</code> (tanpa reboot).
       <hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
       <a href="README.md">📘 README.md — mulai dari nol</a>
       <a href="ADB_BURP_README.md">📗 ADB_BURP_README.md — teknis</a>
@@ -587,6 +588,8 @@ python adb_burp.py    # Python (semua OS)
           <b>Burp Short CA</b><p>Panggil <code>gen_burp_short_ca.py</code> (default 90 hari), bisa sekalian install ke system CA &amp; hapus hash lama.</p></div>
         <div class="mcard"><div class="mcard-head"><span class="mkey">[7]</span></div>
           <b>Ganti device</b><p>Pilih ulang serial dari <code>adb devices</code> tanpa keluar menu.</p></div>
+        <div class="mcard"><div class="mcard-head"><span class="mkey">[8]</span><span class="pill cond">ANDROID 14</span></div>
+          <b>APEX CA inject</b><p>Untuk <code>-202</code> / Samsung Knox-safe: tmpfs APEX + user CA store di namespace <code>init</code>/<code>zygote</code>. <b>Tanpa reboot &amp; tanpa boot script.</b> Submenu: inject core / all, status, cleanup.</p></div>
         <div class="mcard"><div class="mcard-head"><span class="mkey">[0]</span></div>
           <b>Keluar</b><p>Tutup menu. Proxy HP tetap seperti terakhir — jangan lupa <code>[2] Disconnect</code> kalau mau normal.</p></div>
       </div>
@@ -616,6 +619,11 @@ python adb_burp.py    # Python (semua OS)
           <div class="diag-cell fix"><span>FIX</span>Nyalakan Burp / sesuaikan <code>-Port</code>, atau <code>[2] Disconnect</code>.</div></div>
         </div>
         <div class="diag branch">
+          <div class="diag-title"><span class="status warn"></span> Normal konek, tapi app/WebView kena <code>-202</code></div>
+          <div class="diag-grid"><div class="diag-cell"><span>PENYEBAB</span>Android 14+ APEX Conscrypt / Chrome user CA store belum punya CA Burp.</div>
+          <div class="diag-cell fix"><span>FIX</span><code>[8] APEX CA inject</code> (tanpa reboot, Knox-safe); kalau masih -202 coba scope <code>all</code>, lalu force-stop app.</div></div>
+        </div>
+        <div class="diag branch">
           <div class="diag-title"><span class="status warn"></span> Normal konek, tapi WebView kena <code>-213</code></div>
           <div class="diag-grid"><div class="diag-cell"><span>PENYEBAB</span>Leaf Burp 365 hari ditolak Chromium 159+ / Cronet.</div>
           <div class="diag-cell fix"><span>FIX</span>Pasang CA 90 hari, baru pakai <code>[1] Connect → [2] ShortLeaf</code>.</div></div>
@@ -637,6 +645,7 @@ python adb_burp.py    # Python (semua OS)
         <table>
           <thead><tr><th>Gejala</th><th>Penyebab / Fix</th></tr></thead>
           <tbody>
+            <tr><td><code>ERR_CERT_AUTHORITY_INVALID (-202)</code> (Android 14 / Samsung)</td><td>CA belum di APEX Conscrypt / user CA store → <b>[8] APEX CA inject</b> (tanpa reboot, Knox-safe); jangan aktifkan <code>trustusercerts</code> sebelum reboot</td></tr>
             <tr><td><code>ERR_CERT_VALIDITY_TOO_LONG (-213)</code></td><td>Leaf Burp 365 hari → pasang CA 90 hari, baru pakai <b>[2] ShortLeaf</b></td></tr>
             <tr><td>ShortLeaf selalu "No internet" / HTTPS abort</td><td>Forwarder lama ngendap di <code>:9090</code> / ALPN <code>http/1.1</code> → balik ke <b>[1] Normal</b> (recommended)</td></tr>
             <tr><td>Play Store / download APK stuck 0%</td><td><code>adb shell settings put global http_proxy :0</code>, update, lalu connect lagi</td></tr>
@@ -666,6 +675,7 @@ python adb_burp.py    # Python (semua OS)
             <tr><td>Status</td><td><code>-Action status</code></td><td><code>-a status</code></td><td><code>-a status</code></td></tr>
             <tr><td>Diagnosa</td><td><code>-Interactive</code> → <code>[4]</code></td><td><code>-a diagnose</code></td><td><code>-a diagnose</code></td></tr>
             <tr><td>Install cert</td><td><code>-Action cert -CertPath &lt;file&gt;</code></td><td><code>-a cert --cert-path &lt;file&gt;</code></td><td><code>-a cert --cert-path &lt;file&gt;</code></td></tr>
+            <tr><td>APEX CA inject <span class="tag cond">-202</span></td><td><code>-Action apex-ca [-ApexAction status|cleanup] [-ApexScope core|all] [-ApexForceStop &lt;pkg,pkg&gt;]</code></td><td><code>-a apex-ca [--apex-action ...] [--apex-scope ...] [--apex-force-stop ...]</code></td><td><code>-a apex-ca [--apex-action ...] [--apex-scope ...] [--apex-force-stop ...]</code></td></tr>
             <tr><td>Paksa menu / Path adb</td><td><code>-Interactive</code> / <code>-Adb &lt;path&gt;</code></td><td><code>-i</code> / <code>--adb &lt;path&gt;</code></td><td><code>-i</code> / <code>--adb &lt;path&gt;</code> / <code>ADB_BURP_ADB</code></td></tr>
           </tbody>
         </table>

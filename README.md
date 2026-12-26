@@ -29,6 +29,7 @@ bisa berubah-ubah. Di sini cukup colok kabel USB, jalankan satu file, pilih menu
 - [Menu interaktif](#menu-interaktif)
 - [3 mode koneksi: Normal / ShortLeaf / LAN](#3-mode-koneksi-normal--shortleaf--lan)
 - [Setup Burp Short CA (opsional)](#setup-burp-short-ca-opsional)
+- [APEX CA inject: `-202` di Android 14 / Samsung Knox-safe](#apex-ca-inject-202-di-android-14--samsung-knox-safe)
 - [Peta flag CLI](#peta-flag-cli)
 - [Troubleshooting & FAQ](#troubleshooting--faq)
 - [Keamanan & GitHub hygiene](#keamanan--github-hygiene)
@@ -49,8 +50,9 @@ Kalau baru pertama kali pakai Burp + Android, pahami 8 istilah ini dulu supaya t
 | **Burp listener** | "Pintu masuk" Burp (`127.0.0.1:8080` by default) yang menerima traffic dari HP. Kalau Burp mati, HP tidak ada internet saat proxy aktif. |
 | **CA certificate** | "Kartu identitas" yang bikin HP percaya Burp boleh membuka (mengintip) HTTPS. Tanpa CA terpasang, aplikasi akan error sertifikat. |
 | **Leaf cert / `-213`** | Sertifikat sementara per-domain yang dibuat Burp. Burp 2025 bikin umurnya 365 hari, sedangkan WebView 159+ menolak > 200 hari → error `-213`. Itu sebabnya ada mode **ShortLeaf** (leaf ≤ 60 hari). |
+| **APEX Conscrypt / `-202`** | Di Android 14+, CA sistem pindah dari `/system/etc/security/cacerts` ke `/apex/com.android.conscrypt/cacerts` yang *read-only*. Kalau CA Burp cuma ada di `/system` atau user store, app targetSdk 34+ bilang `ERR_CERT_AUTHORITY_INVALID (-202)`. Menu **`[8] APEX CA inject`** menyuntikkan CA ke APEX **tanpa reboot**. |
 | **Normal vs ShortLeaf** | **Normal** = HP → Burp langsung (`:8080`). **ShortLeaf** = HP → forwarder Python (`:9090`, bikin leaf pendek) → Burp (`:8080`). Normal default karena lebih stabil. |
-| **Root / Magisk trustusercerts** | Android 7+ tidak mempercayai CA yang diinstall sebagai "user" oleh app yang tidak mengizinkan. Root + modul `trustusercerts` memindahkan CA ke *system store* supaya app tersebut ikut percaya. **Opsional**, tidak wajib untuk aplikasi yang sudah izin user CA. |
+| **Root / Magisk trustusercerts** | Android 7+ tidak mempercayai CA yang diinstall sebagai "user" oleh app yang tidak mengizinkan. Root + modul `trustusercerts` memindahkan CA ke *system store* supaya app tersebut ikut percaya. **Opsional**, tidak wajib untuk aplikasi yang sudah izin user CA. **Jangan aktifkan `trustusercerts` di Samsung/Knox + Magisk Kitsune sebelum reboot** (risiko bootloop). |
 
 ---
 
@@ -69,6 +71,7 @@ Tabel cepat: **mana yang wajib, mana yang opsional**
 | 7 | **Python 3.8+** | `adb_burp.py`, ShortLeaf, Short CA | Connector Python & generator sertifikat | `python --version` → `Python 3.x` |
 | 8 | **`cryptography` (pip)** | **Hanya ShortLeaf & Short CA** | Membuat leaf cert ≤ 60 hari & Root CA 90 hari | `python -c "import cryptography; print(cryptography.__version__)"` |
 | 9 | **Root + Magisk `trustusercerts`** | Opsional (app non-NSC / Android 7+) | Supaya app yang tidak percaya user CA tetap bisa di-intercept | `adb shell su -c "ls /system/etc/security/cacerts/"` muncul hash CA |
+| 10 | **Root + `nsenter` (Magisk)** | Android 14+ & `-202` (menu `[8]`) | Menyuntik CA ke APEX Conscrypt + user CA store **tanpa reboot** | `adb shell su -c "command -v nsenter"` keluar path |
 
 **Ringkasan per mode:**
 
@@ -78,6 +81,7 @@ Tabel cepat: **mana yang wajib, mana yang opsional**
 | **ShortLeaf** (fallback `-213`) | ✅ | ✅ | ✅ | ✅ | ✅ (CA 90 hari di system store) |
 | **LAN** (tanpa kabel) | ✅ (sekadar set proxy) | ✅ (bind `*:8080`) | ❌ | ❌ | opsional |
 | **Menu [6] Short CA** | ✅ | ✅ | ✅ | ✅ | ✅ (kalau `--install`) |
+| **Menu [8] APEX CA** (`-202`, Android 14) | ✅ | ✅ | ❌ (cukup `.ps1` / `.sh`) | ❌ | ✅ (`su` + `nsenter`) |
 
 ### 1. Aktifkan USB debugging di HP
 
@@ -247,6 +251,7 @@ Expected menu:
   [5] Install CA cert (push + buka dialog)
   [6] Generate / install Burp Short CA (root)
   [7] Ganti / pilih device
+  [8] APEX CA inject (Android 14 / -202 / Knox-safe, tanpa reboot)
   [0] Keluar
 ```
 
@@ -289,6 +294,8 @@ Semua versi **fitur & perilakunya sama** — pilih sesuai sistem operasi:
 File pendukung:
 - `short_leaf_proxy.py` — forwarder TLS `:9090 → Burp :8080` (butuh `cryptography`)
 - `gen_burp_short_ca.py` — generator Root CA 90 hari + installer CA Android (root)
+- `apex_ca_inject.sh` — script on-device: tmpfs APEX CA + user CA store (tanpa reboot/boot script)
+- `adb_apex_ca.py` — wrapper CLI mandiri untuk `apex_ca_inject.sh`
 - `workflow.html` — diagram alur + tab perintah dengan tombol *copy*
 - `ADB_BURP_README.md` — referensi lengkap & tabel troubleshooting
 
@@ -305,6 +312,7 @@ File pendukung:
 | **`[5] Install CA cert`** | Push `.crt/.cer` ke `/sdcard/burp-cert.crt` lalu buka dialog install CA (butuh PIN). Kosongkan path untuk instruksi manual. |
 | **`[6] Generate / install Burp Short CA`** | Panggil `gen_burp_short_ca.py` (default 90 hari), opsional hapus hash CA lama. Butuh Python + `cryptography` + root untuk `--install`. |
 | **`[7] Ganti / pilih device`** | Pilih ulang serial dari `adb devices` tanpa keluar menu. |
+| **`[8] APEX CA inject`** | Android 14 / `-202` / Samsung Knox-safe: salin 1:1 CA APEX asli + CA Burp ke tmpfs terpisah, bind-mount ke namespace `init`/`zygote`, dan salin CA ke user store (Chrome 115+). **Tanpa reboot, tanpa boot script, tanpa ubah `/system` atau `/apex`.** Submenu: `[1] Inject core` (recommended), `[2] Inject all`, `[3] Status`, `[4] Cleanup`, `[5] Cleanup + hapus user CA`. |
 | **`[0] Keluar`** | Tutup menu (**proxy HP tetap menyala** — jangan lupa `[2] Disconnect`). |
 
 ---
@@ -383,6 +391,49 @@ kalau `-213` masih muncul. Detail lengkap ada di
 
 ---
 
+## APEX CA inject: `-202` di Android 14 / Samsung Knox-safe
+
+Kalau CA Burp sudah terpasang tapi aplikasi masih bilang **`ERR_CERT_AUTHORITY_INVALID (-202)`**,
+kemungkinan besar HP pakai **Android 14+** yang menyimpan CA sistem di **APEX Conscrypt**
+(`/apex/com.android.conscrypt/cacerts`, immutable). Selain itu **Chrome 115+ hanya percaya
+user CA store** (`/data/misc/user/0/cacerts-added`), bukan `/system/etc/security/cacerts`.
+
+Menu **`[8] APEX CA inject`** (atau `python adb_apex_ca.py`) menangani keduanya sekaligus:
+
+1. Menyalin **semua CA APEX asli** + 1 file `<hash>.0` Burp ke tmpfs terpisah
+   `/data/local/tmp/apex-ca` (tidak menulis `/system` / `/apex`).
+2. Bind-mount tmpfs itu ke `/apex/com.android.conscrypt/cacerts` di mount namespace
+   `init` + `zygote`/`zygote64` (`core`, default) atau semua namespace (`all`).
+3. Menyalin `<hash>.0` yang sama ke `/data/misc/user/0/cacerts-added/` untuk Chrome 115+.
+
+```powershell
+.\adb_burp.ps1 -Action apex-ca -Serial <SERIAL> -ApexForceStop com.pinterest,com.android.chrome
+.\adb_burp.ps1 -Action apex-ca -ApexAction status -Serial <SERIAL>
+.\adb_burp.ps1 -Action apex-ca -ApexAction cleanup -Serial <SERIAL>
+```
+```bash
+python adb_burp.py -a apex-ca -s <SERIAL> --apex-force-stop com.pinterest,com.android.chrome
+./adb_burp.sh -a apex-ca -s <SERIAL> --apex-force-stop com.pinterest,com.android.chrome
+python adb_apex_ca.py -s <SERIAL> inject --force-stop com.pinterest,com.android.chrome
+```
+
+**Kenapa aman untuk Samsung / Knox / Magisk Kitsune:**
+
+- **TIDAK reboot** (bootloop biasanya datang dari boot script Magisk seperti `trustusercerts`
+  yang jalan tiap boot, bukan dari CA statis).
+- **TIDAK** membuat `post-fs-data.sh`, `service.sh`, atau modul Magisk baru; **TIDAK**
+  mengaktifkan `trustusercerts`.
+- **TIDAK** `mount -o rw /system` / `/apex`, **TIDAK** `resetprop`, **TIDAK** ubah `ro.*`.
+- `cleanup` hanya me-unmount bind-mount yang `st_dev`-nya sama dengan tmpfs milik script ini.
+- Injeksi ini **bersifat live-only**: kalau HP di-reboot penuh, jalankan inject ulang.
+
+> ⚠️ **Peringatan Samsung:** sebelum reboot apa pun, pastikan modul `trustusercerts` dalam
+> kondisi **disabled** dan siapkan Odin + firmware stock `SM-A055xx` untuk recovery.
+> Urutan error juga penting: `-202` = CA belum dipercaya (menu `[8]`), sedangkan `-213`
+> = leaf Burp terlalu lama (menu `[1] → [2] ShortLeaf`).
+
+---
+
 ## Peta flag CLI
 
 | Fitur | `adb_burp.ps1` / `.bat` | `adb_burp.py` | `adb_burp.sh` |
@@ -396,6 +447,7 @@ kalau `-213` masih muncul. Detail lengkap ada di
 | Status | `-Action status` | `-a status` | `-a status` |
 | Diagnosa | `-Interactive` → `[4]` | `-a diagnose` | `-a diagnose` |
 | Install cert | `-Action cert -CertPath <file>` | `-a cert --cert-path <file>` | `-a cert --cert-path <file>` |
+| APEX CA inject (`-202`) | `-Action apex-ca [-ApexAction inject\|status\|cleanup] [-ApexScope core\|all] [-ApexForceStop <pkg,pkg>] [-ApexRemoveUserCa <hash.0>]` | `-a apex-ca [--apex-action inject\|status\|cleanup] [--apex-scope core\|all] [--apex-force-stop <pkg,pkg>] [--apex-remove-user-ca <hash.0>]` | `-a apex-ca [--apex-action inject\|status\|cleanup] [--apex-scope core\|all] [--apex-force-stop <pkg,pkg>] [--apex-remove-user-ca <hash.0>]` |
 | Paksa menu | `-Interactive` | `-i` / `--interactive` | `-i` / `--interactive` |
 | Path adb | `-Adb <path>` | `--adb <path>` | `--adb <path>` / `ADB_BURP_ADB` |
 
@@ -409,8 +461,10 @@ kalau `-213` masih muncul. Detail lengkap ada di
 | Gejala | Penyebab & Fix |
 |---|---|
 | HP "no internet" di app, padahal Wi-Fi & ping normal | `http_proxy` aktif tapi `adb reverse` hilang / Burp mati → pilih **`[4] Diagnosa`**, lalu **`[1] Connect → [1] Normal`**; kalau mau lepas Burp, pilih **`[2] Disconnect`** |
+| `ERR_CERT_AUTHORITY_INVALID` / `-202` (Android 14+, terutama Samsung) | CA Burp belum ada di APEX Conscrypt / user CA store → **`[8] APEX CA inject`** (tanpa reboot; kalau masih -202 coba scope `all`), lalu force-stop app target |
 | `ERR_CERT_VALIDITY_TOO_LONG` / `-213` | Leaf Burp 365 hari ditolak Chromium 159+ → pasang **CA 90 hari**, lalu pakai **`[2] ShortLeaf`** |
 | ShortLeaf malah bikin semua HTTPS gagal | Balik ke **`[1] Normal`** (recommended). ShortLeaf auto-restart forwarder lama, tapi tetap lebih rapuh |
+| HP Samsung bootloop / stuck boot | Boot script Magisk (`trustusercerts`, Kitsune) jalan tiap boot → **jangan reboot** saat modul itu aktif; matikan dulu, recovery pakai Odin + firmware stock `SM-A055xx` |
 | Play Store / download stuck 0% | `adb shell settings put global http_proxy :0`, selesai update lalu connect lagi |
 | `adb devices` kosong / `unauthorized` | Cek kabel data, popup *Allow USB debugging*, driver ADB, lalu `adb kill-server; adb start-server` |
 | `python` / `cryptography` tidak ketemu saat ShortLeaf | Install Python 3.8+ (centang *Add to PATH*) lalu `python -m pip install cryptography` |
@@ -422,6 +476,8 @@ kalau `-213` masih muncul. Detail lengkap ada di
 
 - **Apakah HP harus root?** Tidak untuk mode Normal + CA user. Root/Magisk `trustusercerts`
   hanya diperlukan kalau app Android 7+ menolak user CA, atau mau pasang Short CA ke system store.
+  Untuk **`-202` di Android 14+**, root (`su` + `nsenter`) diperlukan oleh menu `[8] APEX CA inject`,
+  tapi **tanpa mengaktifkan modul `trustusercerts`** dan **tanpa reboot**.
 - **Kenapa Normal jadi default, bukan ShortLeaf?** Normal langsung ke Burp (satu lapis TLS,
   HTTP/2 aman). ShortLeaf menambah forwarder + memaksa `http/1.1`, lebih sering bikin
   Google/Play Services "No internet". ShortLeaf hanya obat `-213`.
