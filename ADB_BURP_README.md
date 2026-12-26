@@ -82,11 +82,15 @@ Burp wajib di-bind ke **All interfaces** (`*:8080`), bukan `127.0.0.1` saja.
 
 | File | Fungsi |
 |---|---|
-| `adb_burp.ps1` | Entry point interaktif + CLI: connect/disconnect/status/diagnosa/cert |
+| `adb_burp.ps1` | **Versi utama (Windows PowerShell)** — interaktif + CLI: connect/disconnect/status/diagnosa/cert |
+| `adb_burp.bat` | **Versi CMD (Windows)** — wrapper menu + CLI passthrough ke `.ps1` (bebas ExecutionPolicy) |
+| `adb_burp.py` | **Versi Python (Windows/Linux/macOS)** — implementasi native stdlib, menu & CLI mirip `.ps1` |
+| `adb_burp.sh` | **Versi Bash (Linux/macOS/Git Bash)** — implementasi native, ringan |
 | `short_leaf_proxy.py` | Forwarder TLS port `9090` → Burp `8080`, leaf ≤ 60 hari |
 | `gen_burp_short_ca.py` | Generator Root CA 90 hari + installer CA ke Android (root) |
 | `ca-short/` | **LOCAL ONLY, JANGAN DI-COMMIT** — berisi private key CA & leaf |
-| `ADB_BURP_README.md` | Dokumentasi ini |
+| `README.md` | Landing page GitHub (ringkasan + quick start semua versi) |
+| `ADB_BURP_README.md` | Dokumentasi lengkap ini |
 
 ---
 
@@ -94,7 +98,7 @@ Burp wajib di-bind ke **All interfaces** (`*:8080`), bukan `127.0.0.1` saja.
 
 | Kebutuhan | Wajib | Catatan |
 |---|---|---|
-| Windows + PowerShell 5.1+ | ✅ | Script `.ps1` (SQL-free, murni built-in cmdlet) |
+| Windows + PowerShell 5.1+ | ✅ (untuk `.ps1` / `.bat`) | Murni built-in cmdlet; alternatif: `.py` (semua OS) atau `.sh` (Linux/macOS) |
 | `adb.exe` | ✅ | Otomatis dicari di `PATH`, lalu `C:\platform-tools\adb.exe`; override `-Adb` |
 | Android dengan USB debugging | ✅ | `adb devices` harus berstatus `device` |
 | Burp Suite listening `127.0.0.1:8080` | ✅ | Bisa diganti `-Port` |
@@ -119,6 +123,22 @@ Atau langsung tanpa menu:
 ```powershell
 .\adb_burp.ps1 -ShortLeaf -Action connect
 .\adb_burp.ps1 -ShortLeaf -Action disconnect
+```
+
+**Versi lain (fitur sama):**
+
+```powershell
+# Windows CMD
+adb_burp.bat
+adb_burp.bat -ShortLeaf -Action connect
+
+# Python (Windows / Linux / macOS)
+python adb_burp.py
+python adb_burp.py --short-leaf -a connect -s <SERIAL>
+
+# Bash (Linux / macOS / Git Bash)
+chmod +x adb_burp.sh
+./adb_burp.sh --short-leaf -a connect -s <SERIAL>
 ```
 
 ---

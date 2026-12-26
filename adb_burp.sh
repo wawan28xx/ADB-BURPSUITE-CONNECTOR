@@ -1,0 +1,291 @@
+#!/usr/bin/env bash
+# adb_burp.sh — Interactive ADB <-> Burp connector for Linux / macOS / Git Bash
+# Mirror of adb_burp.ps1 / adb_burp.py. Only needs adb + bash (python3 for -ShortLeaf).
+# Usage:
+#   ./adb_burp.sh
+#   ./adb_burp.sh --short-leaf -a connect -s <SERIAL>
+#   ./adb_burp.sh --short-leaf -a disconnect -s <SERIAL>
+#   ./adb_burp.sh -a status -s <SERIAL>
+#   ./adb_burp.sh -a diagnose -s <SERIAL>
+
+set -u
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ADB="${ADB_BURP_ADB:-$(command -v adb || echo '')}"
+ACTION="connect"
+SERIAL=""
+PORT=8080
+SHORT_LEAF=0
+LAN=0
+LAN_HOST=""
+CERT_PATH=""
+INTERACTIVE=0
+
+C='\033[36m'; G='\033[32m'; Y='\033[33m'; R='\033[31m'; D='\033[90m'; N='\033[0m'
+info() { printf "${C}[*]${N} %s\n" "$*"; }
+ok()   { printf "${G}[+]${N} %s\n" "$*"; }
+warn() { printf "${Y}[!]${N} %s\n" "$*"; }
+err()  { printf "${R}[-]${N} %s\n" "$*"; }
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -a|--action)       ACTION="$2"; shift 2 ;;
+    -s|--serial)       SERIAL="$2"; shift 2 ;;
+    -p|--port)         PORT="$2"; shift 2 ;;
+    --short-leaf)      SHORT_LEAF=1; shift ;;
+    --lan)             LAN=1; shift ;;
+    --lan-host)        LAN_HOST="$2"; shift 2 ;;
+    --cert-path)       CERT_PATH="$2"; shift 2 ;;
+    --adb)             ADB="$2"; shift 2 ;;
+    -i|--interactive)  INTERACTIVE=1; shift ;;
+    -h|--help)         sed -n '2,11p' "$0"; exit 0 ;;
+    *)                 err "Argumen tidak dikenal: $1"; exit 1 ;;
+  esac
+done
+
+if [[ -z "$ADB" || ! -x "$ADB" ]]; then
+  err "adb tidak ditemukan. Set ADB_BURP_ADB atau gunakan --adb <path>"
+  exit 1
+fi
+
+adb_cmd() {
+  local quiet="$1"; shift
+  local out
+  if [[ -n "$SERIAL" ]]; then
+    out="$("$ADB" -s "$SERIAL" "$@" 2>/dev/null)"
+  else
+    out="$("$ADB" "$@" 2>/dev/null)"
+  fi
+  # Windows adb outputs CRLF -> buang CR supaya perbandingan string & awk aman
+  printf '%s' "$out" | tr -d '\r'
+}
+
+get_devices() {
+  "$ADB" devices 2>/dev/null | tr -d '\r' | awk 'NR>1 && $2=="device" {print $1}'
+}
+
+resolve_serial() {
+  local allow_prompt="${1:-0}"
+  local list; list="$(get_devices)"
+  if [[ -n "$SERIAL" ]]; then
+    if echo "$list" | grep -qx "$SERIAL"; then return 0; fi
+    err "Serial $SERIAL tidak ada di daftar device:"; echo "$list"; return 1
+  fi
+  local count; count="$(echo "$list" | grep -c . || true)"
+  if [[ "$count" -eq 0 ]]; then err "Tidak ada device Android yang ready"; return 1; fi
+  if [[ "$count" -eq 1 ]]; then SERIAL="$(echo "$list" | head -n1)"; return 0; fi
+  if [[ "$allow_prompt" -eq 0 ]]; then err "Ada $count device, tentukan -s <serial>:"; echo "$list"; return 1; fi
+  echo -e "\n${C}Pilih device:${N}"
+  local i=1
+  while IFS= read -r d; do printf "  [%d] %s\n" "$i" "$d"; i=$((i+1)); done <<< "$list"
+  local n="1"; read -rp "Nomor [1]: " n || true
+  [[ -z "$n" ]] && n=1
+  if ! [[ "$n" =~ ^[0-9]+$ ]] || (( n < 1 || n > count )); then
+    warn "Pilihan tidak valid, pakai device pertama"; n=1
+  fi
+  SERIAL="$(echo "$list" | sed -n "${n}p")"
+}
+
+show_device() {
+  local model ver
+  model="$(adb_cmd 1 shell getprop ro.product.model)"
+  ver="$(adb_cmd 1 shell getprop ro.build.version.release)"
+  info "Device: $SERIAL ($model, Android $ver)"
+}
+
+get_proxy() { adb_cmd 1 shell settings get global http_proxy; }
+get_reverse() { adb_cmd 1 reverse --list; }
+port_open() {
+  if (echo > "/dev/tcp/127.0.0.1/$1") >/dev/null 2>&1; then return 0; fi
+  # WSL / Git Bash: localhost-nya beda dengan Windows host -> tanya PowerShell
+  if command -v powershell.exe >/dev/null 2>&1; then
+    powershell.exe -NoProfile -Command "(Get-NetTCPConnection -LocalPort $1 -State Listen -ErrorAction SilentlyContinue) -ne \$null" 2>/dev/null | grep -qi 'true' && return 0
+  fi
+  return 1
+}
+
+get_lan_ip() {
+  if [[ -n "$LAN_HOST" ]]; then echo "$LAN_HOST"; return; fi
+  if command -v ip >/dev/null 2>&1; then
+    ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | head -n1
+  elif command -v ipconfig >/dev/null 2>&1; then
+    ipconfig | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | grep -v '^127\.' | head -n1
+  fi
+}
+
+do_connect() {
+  local sl="$1" lan="$2" p="$PORT"
+  if [[ "$sl" -eq 1 ]]; then
+    if [[ ! -f "$HERE/short_leaf_proxy.py" ]]; then err "Forwarder tidak ada: $HERE/short_leaf_proxy.py"; return; fi
+    if ! port_open 9090; then
+      info "Start short_leaf_proxy.py (127.0.0.1:9090 -> Burp 127.0.0.1:$p)"
+      nohup python3 -u "$HERE/short_leaf_proxy.py" --port 9090 --burp "127.0.0.1:$p" --days 60 >/dev/null 2>&1 &
+      sleep 2
+    fi
+    p=9090
+    adb_cmd 1 shell settings put global captive_portal_mode 0
+    adb_cmd 1 shell settings put global captive_portal_detection_enabled 0
+    warn "Pastikan CA d6344736.0 (Burp Short CA, 90 hari) terpasang di /system/etc/security/cacerts/"
+  fi
+  local target
+  if [[ "$lan" -eq 1 ]]; then
+    local ip; ip="$(get_lan_ip)"
+    if [[ -z "$ip" ]]; then err "IP LAN tidak ketemu, gunakan --lan-host <ip>"; return; fi
+    warn "Mode LAN: Burp wajib bind ke All interfaces (*:$PORT)"
+    target="${ip}:$PORT"
+  else
+    info "adb reverse tcp:$p tcp:$p (device -> PC Burp 127.0.0.1:$PORT)"
+    adb_cmd 0 reverse "tcp:$p" "tcp:$p"
+    target="127.0.0.1:$p"
+  fi
+  adb_cmd 0 shell settings put global http_proxy "$target"
+  local check; check="$(get_proxy)"
+  if [[ "$check" == "$target" ]]; then ok "Proxy aktif: $check"; else err "Proxy tidak ke-set: $check"; return; fi
+  warn "HTTPS butuh CA Burp terpasang (http://burp atau menu [5])"
+  info "Cek Burp > Proxy > HTTP history. Selesai? ./adb_burp.sh --short-leaf -a disconnect -s $SERIAL"
+}
+
+do_disconnect() {
+  local p="$1" sl="$2"
+  adb_cmd 1 shell settings put global http_proxy :0
+  adb_cmd 1 reverse --remove "tcp:$p"
+  [[ "$sl" -eq 1 ]] && adb_cmd 1 reverse --remove tcp:9090
+  ok "Proxy dimatikan (http_proxy='$(get_proxy)'), reverse tcp:$p dihapus"
+}
+
+do_status() {
+  printf "  ${D}http_proxy${N}  : %s\n" "$(get_proxy)"
+  printf "  ${D}adb reverse${N} : %s\n" "$(get_reverse | tr '\n' ';')"
+  printf "  ${D}device${N}      : %s\n" "$SERIAL"
+}
+
+do_diagnose() {
+  local proxy rev cas
+  proxy="$(get_proxy)"; rev="$(get_reverse | tr '\n' ';')"
+  echo -e "\n=== DIAGNOSA ==="
+  printf "  ${D}http_proxy${N}  : %s\n" "$proxy"
+  printf "  ${D}adb reverse${N} : %s\n" "$rev"
+  printf "  ${D}PC :9090${N}    : %s\n" "$(port_open 9090 && echo LISTEN || echo MATI)"
+  printf "  ${D}PC :8080${N}    : %s\n" "$(port_open 8080 && echo LISTEN || echo MATI)"
+  cas="$(adb_cmd 1 shell su -c 'ls /system/etc/security/cacerts/' || true)"
+  local shortca=0 burpca=0
+  echo "$cas" | grep -qx 'd6344736.0' && shortca=1
+  echo "$cas" | grep -qx '9a5ba575.0' && burpca=1
+  printf "  ${D}system CA${N}   : Burp=%s  ShortCA=%s\n" "$burpca" "$shortca"
+  printf "  ${D}IP wlan0${N}    : %s\n" "$(adb_cmd 1 shell ip addr show wlan0 | grep -m1 'inet ' | xargs)"
+
+  echo -e "\nKesimpulan cepat:"
+  if [[ "$proxy" == ":0" || -z "$proxy" ]]; then
+    ok "Proxy device MATI -> internet app seharusnya normal."
+  elif [[ "$proxy" == *"127.0.0.1:9090"* && "$rev" != *"tcp:9090"* ]]; then
+    err "PENYEBAB: http_proxy aktif tapi adb reverse tcp:9090 HILANG -> app 'no internet'."
+    info "Fix: ./adb_burp.sh --short-leaf -a connect -s $SERIAL"
+  elif [[ "$proxy" == *"127.0.0.1:9090"* ]] && ! port_open 9090; then
+    err "PENYEBAB: forwarder short_leaf_proxy.py (:9090) di PC MATI."
+    info "Fix: ./adb_burp.sh --short-leaf -a connect -s $SERIAL"
+  elif [[ "$proxy" == *"127.0.0.1:8080"* ]] && ! port_open 8080; then
+    err "PENYEBAB: Burp (:8080) di PC MATI."
+    info "Fix: nyalakan Burp, atau ./adb_burp.sh -a disconnect -s $SERIAL"
+  else
+    info "Proxy, reverse, dan listener PC kelihatan konsisten."
+  fi
+  echo
+}
+
+do_cert() {
+  if [[ -z "$CERT_PATH" ]]; then
+    info "Download cert lewat browser device: http://burp (rename .der -> .crt, install CA certificate)"
+    return
+  fi
+  [[ -f "$CERT_PATH" ]] || { err "File cert tidak ada: $CERT_PATH"; return; }
+  info "Push cert -> /sdcard/burp-cert.crt"
+  adb_cmd 0 push "$CERT_PATH" /sdcard/burp-cert.crt
+  adb_cmd 0 shell am start -a android.intent.action.VIEW -t application/x-x509-ca-cert -d file:///sdcard/burp-cert.crt
+  ok "Dialog install CA cert dibuka di device"
+}
+
+do_short_ca() {
+  [[ -f "$HERE/gen_burp_short_ca.py" ]] || { err "Script tidak ada"; return; }
+  local days remove
+  read -rp "Masa berlaku CA (hari) [90]: " days || true
+  days="${days:-90}"
+  read -rp "Hapus hash CA lama? (mis. 9a5ba575, kosongkan = tidak): " remove || true
+  local cmd=(python3 "$HERE/gen_burp_short_ca.py" --days "$days" --install --serial "$SERIAL")
+  [[ -n "$remove" ]] && cmd+=(--remove-old "$remove")
+  info "Jalankan: ${cmd[*]}"
+  "${cmd[@]}"
+  warn "Import ca.der + server.key.pkcs8.der ke Burp, restart Burp, reboot device, lalu connect ulang."
+}
+
+menu() {
+  while true; do
+    echo -e "\n========================================"
+    echo -e "   ${C}ADB <-> BURP  (INTERACTIVE / SH)${N}"
+    echo -e "========================================"
+    [[ -n "$SERIAL" ]] && printf "  ${D}Device aktif: %s${N}\n" "$SERIAL"
+    echo "  [1] Connect   (ShortLeaf / Normal / LAN)"
+    echo "  [2] Disconnect"
+    echo "  [3] Status"
+    echo "  [4] Diagnosa cepat"
+    echo "  [5] Install CA cert"
+    echo "  [6] Generate / install Burp Short CA (root)"
+    echo "  [7] Ganti / pilih device"
+    echo "  [0] Keluar"
+    local c="1"; read -rp $'\nPilih menu [1]: ' c || true; c="${c:-1}"
+    case "$c" in
+      0|q|exit) break ;;
+      7)
+        local old="$SERIAL"; SERIAL=""; resolve_serial 1 && show_device || SERIAL="$old"
+        ;;
+      *)
+        if [[ -z "$SERIAL" ]]; then resolve_serial 1 || continue; show_device; fi
+        case "$c" in
+          1)
+            echo -e "\n${C}-- Mode connect --${N}"
+            echo "  [1] ShortLeaf  (recommended)"; echo "  [2] Normal"; echo "  [3] LAN"
+            local m="1"; read -rp "Pilih mode [1]: " m || true; m="${m:-1}"
+            local sl=0 lan=0; [[ "$m" == "1" ]] && sl=1; [[ "$m" == "3" ]] && lan=1
+            local p_raw="" p=8080
+            read -rp "Port listener Burp di PC [8080]: " p_raw || true
+            [[ "$p_raw" =~ ^[0-9]+$ ]] && p="$p_raw"
+            local old_lan_host="$LAN_HOST"; LAN_HOST=""
+            if [[ "$lan" -eq 1 ]]; then read -rp "IP LAN PC (kosongkan = auto): " LAN_HOST || true; fi
+            do_connect "$sl" "$lan"
+            LAN_HOST="$old_lan_host"
+            ;;
+          2)
+            local rev def=8080 p_raw="" p
+            rev="$(get_reverse)"
+            [[ "$rev" == *"tcp:9090"* ]] && def=9090
+            read -rp "Hapus reverse tcp:<port> [$def]: " p_raw || true
+            p="${p_raw:-$def}"
+            [[ "$p" =~ ^[0-9]+$ ]] || { warn "Port tidak valid"; continue; }
+            do_disconnect "$p" "$([[ "$p" -eq 9090 ]] && echo 1 || echo 0)"
+            ;;
+          3) do_status ;;
+          4) do_diagnose ;;
+          5)
+            local cp=""; read -rp "Path .crt/.cer (kosongkan = instruksi): " cp || true
+            local old_cp="$CERT_PATH"; CERT_PATH="$cp"; do_cert; CERT_PATH="$old_cp"
+            ;;
+          6) do_short_ca ;;
+          *) warn "Menu '$c' tidak dikenal" ;;
+        esac
+        ;;
+    esac
+  done
+}
+
+if [[ "$INTERACTIVE" -eq 1 || ( $# -eq 0 && -t 0 ) ]]; then
+  resolve_serial 1 && show_device && menu
+  exit 0
+fi
+
+resolve_serial 0 || exit 1
+show_device
+case "$ACTION" in
+  connect)    do_connect "$SHORT_LEAF" "$LAN" ;;
+  disconnect) do_disconnect "$PORT" "$SHORT_LEAF" ;;
+  status)     do_status ;;
+  diagnose)   do_diagnose ;;
+  cert)       do_cert ;;
+esac

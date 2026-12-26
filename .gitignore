@@ -8,3 +8,4 @@ proxy_capture.log
 *.key
 *.crt
 *.cer
+__pycache__/
